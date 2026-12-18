@@ -1,0 +1,30 @@
+* { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+body { margin: 0; background: #1b1f24; color: #e6e6e6; }
+#app { max-width: 820px; margin: 0 auto; padding: 16px; }
+
+header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+header h1 { margin: 0; font-size: 1.4em; }
+header small { color: #999; }
+
+nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+button { background: #d64541; color: #fff; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; font-size: 15px; }
+button:hover { filter: brightness(1.1); }
+button:disabled { background: #555; cursor: not-allowed; }
+nav button { background: #2d333b; }
+nav button.active { background: #d64541; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+
+table { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: 0.95em; }
+td, th { border-bottom: 1px solid #444; padding: 7px 8px; text-align: left; vertical-align: top; }
+
+input, select, textarea { background: #2d333b; color: #e6e6e6; border: 1px solid #555; border-radius: 6px; padding: 9px; margin: 4px 6px 4px 0; font-size: 15px; }
+textarea { width: 100%; font-family: monospace; }
+
+section { margin-bottom: 24px; }
+.balance { font-size: 1.3em; }
+.pending { border: 2px solid #e6a23c; border-radius: 10px; padding: 12px; margin-bottom: 16px; background: #2a2416; }
+.login { max-width: 360px; margin: 60px auto; display: flex; flex-direction: column; gap: 10px; }
+.login small { color: #999; line-height: 1.4; }
+details { margin-bottom: 6px; }
+summary { cursor: pointer; padding: 4px 0; }
