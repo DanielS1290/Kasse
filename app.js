@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.18-5";
+const VERSION = "26.12.18-6";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -435,16 +435,34 @@ async function resetPin(i) {
 }
 
 async function saveUser(i) {
+  const name = $("#name-" + i).value.trim();
   const newRole = $("#role-" + i).value;
   const phone = $("#phone-" + i).value.trim();
-  const target = (window._adminUsers || [])[i];
-  if (target && target.github === session.github && newRole !== "admin")
+  const list = window._adminUsers || [];
+  const target = list[i];
+  if (!target) return;
+  if (!name) return alert("Name erforderlich.");
+  if (list.some((u, k) => k !== i && u.name.trim().toLowerCase() === name.toLowerCase())) return alert("Name existiert bereits.");
+  if (target.github === session.github && newRole !== "admin")
     return alert("Du kannst dir die Admin-Rolle nicht selbst entziehen.");
   await updateJson("users.json", users => {
-    users[i].role = newRole;
-    users[i].phone = phone;
+    const u = users.find(x => x.github === target.github);
+    if (!u) throw new Error("Benutzer nicht gefunden.");
+    u.name = name;
+    u.role = newRole;
+    u.phone = phone;
     return users;
-  }, "Benutzer geändert (Nr. " + (i + 1) + ")");
+  }, "Benutzer geändert: " + name);
+  if (target.github === session.github) { session.name = name; session.role = newRole; }
+  render();
+}
+
+async function deleteUser(i) {
+  const target = (window._adminUsers || [])[i];
+  if (!target) return;
+  if (target.github === session.github) return alert("Du kannst dich nicht selbst löschen.");
+  if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?\nAktuelles Guthaben: " + eur(target.balance) + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
+  await updateJson("users.json", users => users.filter(x => x.github !== target.github), "Benutzer gelöscht: " + target.name);
   render();
 }
 
@@ -850,7 +868,9 @@ async function renderAdmin() {
     <h2>Admin</h2>
     <div class="card"><div class="mut">Benutzer melden sich mit <b>Name</b>, <b>6-stelliger PIN</b> und dem gemeinsamen <b>Zugangs-Token</b> an. Das Token geben sie nur einmal pro Gerät ein. Ein eigenes GitHub-Konto brauchen sie nicht.</div></div>
     ${users.map((u, i) => `<div class="card">
-      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Login-Name: ${esc(u.name)}</small></span></div>
+      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Guthaben ${eur(u.balance)}</small></span></div>
+      <label for="name-${i}">Name (Login-Name)</label>
+      <input id="name-${i}" value="${esc(u.name)}">
       <label for="role-${i}">Rolle</label>
       <select id="role-${i}">
         ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
@@ -862,6 +882,7 @@ async function renderAdmin() {
       <div class="eig"><input id="pin-${i}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="6 Ziffern">
         <button class="primary" onclick="setPin(${i})">Setzen</button></div>
       ${u.pin ? `<button onclick="resetPin(${i})">PIN zurücksetzen</button>` : ""}
+      ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </div>`).join("")}
     <div class="card">
       <h3>Neuer Benutzer</h3>
