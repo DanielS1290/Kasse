@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.18-4";
+const VERSION = "26.12.18-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -144,14 +144,18 @@ async function establishSession(token, nameInput, pin) {
     u.pin = p;
   }
   session = { token, github: u.github, role: u.role, name: u.name, user: u };
-  sessionStorage.setItem("kasse_token", token);
+  try { localStorage.setItem("kasse_token", token); localStorage.setItem("kasse_lastname", u.name); } catch (e) {}
   sessionStorage.setItem("kasse_name", u.name);
   sessionStorage.setItem("kasse_pin", pin);
   await loadData();
 }
 
+const storedToken = () => { try { return localStorage.getItem("kasse_token") || ""; } catch (e) { return ""; } };
+const lastName = () => { try { return localStorage.getItem("kasse_lastname") || ""; } catch (e) { return ""; } };
+
 async function login() {
-  const token = $("#login-token").value.trim();
+  const stored = storedToken();
+  const token = stored || ($("#login-token") ? $("#login-token").value.trim() : "");
   const name = $("#login-name").value.trim();
   const pin = $("#login-pin").value.trim();
   if (!name) return alert("Bitte Namen eingeben.");
@@ -162,13 +166,22 @@ async function login() {
     render();
   } catch (e) {
     session = null;
+    if (stored && /GitHub-Fehler (401|403)|nicht lesbar/.test(e.message)) {
+      try { localStorage.removeItem("kasse_token"); } catch (x) {}
+      alert("Das gespeicherte Token ist ungültig oder abgelaufen. Bitte neues Token eingeben.");
+      return renderLogin();
+    }
     alert(e.message);
   }
 }
 
+function forgetToken() {
+  try { localStorage.removeItem("kasse_token"); } catch (e) {}
+  renderLogin();
+}
+
 function logout() {
   session = null;
-  sessionStorage.removeItem("kasse_token");
   sessionStorage.removeItem("kasse_name");
   sessionStorage.removeItem("kasse_pin");
   render();
@@ -500,13 +513,13 @@ function renderLogin() {
       <h1>Kasse FRW 10</h1>
       <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
       <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
-      <input id="login-name" placeholder="z.B. Max" autocomplete="username">
+      <input id="login-name" placeholder="z.B. Max" autocomplete="username" value="${esc(lastName())}">
       <label for="login-pin">PIN (6 Ziffern)</label>
       <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password">
-      <label for="login-token">Zugangs-Token</label>
-      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
+      ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
+      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">`}
       <button class="primary" onclick="login()">Anmelden</button>
-      <p class="mut" style="margin-top:18px;text-align:center">Das Token wird nur in diesem Browser-Tab gespeichert.</p>
+      <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Das Token wird auf diesem Gerät gespeichert, danach genügen Name und PIN."}</p>
       <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
@@ -835,7 +848,7 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <div class="card"><div class="mut">Benutzer melden sich mit <b>Name</b>, <b>6-stelliger PIN</b> und dem gemeinsamen <b>Zugangs-Token</b> an. Ein eigenes GitHub-Konto brauchen sie nicht.</div></div>
+    <div class="card"><div class="mut">Benutzer melden sich mit <b>Name</b>, <b>6-stelliger PIN</b> und dem gemeinsamen <b>Zugangs-Token</b> an. Das Token geben sie nur einmal pro Gerät ein. Ein eigenes GitHub-Konto brauchen sie nicht.</div></div>
     ${users.map((u, i) => `<div class="card">
       <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Login-Name: ${esc(u.name)}</small></span></div>
       <label for="role-${i}">Rolle</label>
@@ -869,7 +882,7 @@ async function renderAdmin() {
 
 // ===== BOOT =====
 async function boot() {
-  const t = sessionStorage.getItem("kasse_token");
+  const t = storedToken();
   const n = sessionStorage.getItem("kasse_name");
   const p = sessionStorage.getItem("kasse_pin");
   if (!t || !n || !p) return render();
