@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.18-1";
+const VERSION = "26.12.18-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -312,6 +312,10 @@ async function addUser() {
 }
 
 async function saveRole(i) {
+  const newRole = $("#role-" + i).value;
+  const target = (window._adminUsers || [])[i];
+  if (target && target.github === session.github && newRole !== "admin")
+    return alert("Du kannst dir die Admin-Rolle nicht selbst entziehen.");
   await updateJson("users.json", users => {
     users[i].role = $("#role-" + i).value;
     return users;
@@ -681,6 +685,7 @@ async function renderAdmin() {
   main.innerHTML = `<h2>Admin</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
+  window._adminUsers = users;
 
   main.innerHTML = `
     <h2>Admin</h2>
