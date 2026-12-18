@@ -111,3 +111,4 @@ button.bad.sm{background:#7a2a2a}
 .ver{text-align:center;color:var(--mut);font-size:12px;padding:6px 0 14px}
 nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;overflow:visible}
 nav button{min-width:0;font-size:10.5px;padding:10px 0 9px;flex:none}
+a.wa{display:inline-block;margin-top:8px;padding:6px 12px;border-radius:12px;background:#128c7e;color:#fff;font-size:13px;font-weight:700;text-decoration:none}

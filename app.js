@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.18-2";
+const VERSION = "26.12.18-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -32,7 +32,7 @@ const dayStr = () => {
 };
 const dayPath = () => `days/${dayStr()}.json`;
 const sum = e => (e.items || []).reduce((s, i) => s + i.price * i.qty, 0);
-const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approved:"✔ bezahlt", declined:"✘ abgelehnt" }[s] || s);
+const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approved:"✔ bezahlt", declined:"✘ abgelehnt", pending:"wartet auf Bestätigung" }[s] || s);
 
 // ===== GITHUB API =====
 async function gh(path, { method = "GET", body } = {}) {
@@ -107,27 +107,29 @@ async function loadData() {
 }
 
 // ===== LOGIN / LOGOUT =====
+// Login: Anzeigename (vom Admin angelegt) + gemeinsames Zugangs-Token (Contents-Recht auf Kasse_data).
+// Die Benutzer brauchen kein eigenes GitHub-Konto.
 async function establishSession(token, nameInput) {
   session = { token };
-  const me = await gh("/user");
-  if (!me || !me.login) throw new Error("Token ungültig.");
   const usersFile = await readJson("users.json");
-  const users = usersFile ? usersFile.data : [];
-  const u = users.find(x =>
-    x.github === me.login && (!nameInput || x.name.toLowerCase() === nameInput.toLowerCase())
-  );
-  if (!u) throw new Error("Kein Konto gefunden. GitHub-Login: " + me.login + " | users.json gelesen: " + (usersFile ? "ja (" + users.length + " Einträge)" : "NEIN (Token-Zugriff auf Kasse_data?)"));
-  session = { token, github: me.login, role: u.role, name: u.name, user: u };
+  if (!usersFile) throw new Error("users.json nicht lesbar – Token oder Zugriff auf Kasse_data prüfen.");
+  const users = usersFile.data || [];
+  const wanted = (nameInput || "").trim().toLowerCase();
+  const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
+  if (!u) throw new Error("Name nicht gefunden. Bitte genau den vom Admin angelegten Namen eingeben.");
+  session = { token, github: u.github, role: u.role, name: u.name, user: u };
   sessionStorage.setItem("kasse_token", token);
+  sessionStorage.setItem("kasse_name", u.name);
   await loadData();
 }
 
 async function login() {
   const token = $("#login-token").value.trim();
   const name = $("#login-name").value.trim();
+  if (!name) return alert("Bitte Namen eingeben.");
   if (!token) return alert("Bitte Token eingeben.");
   try {
-    await establishSession(token, name || null);
+    await establishSession(token, name);
     render();
   } catch (e) {
     session = null;
@@ -138,6 +140,7 @@ async function login() {
 function logout() {
   session = null;
   sessionStorage.removeItem("kasse_token");
+  sessionStorage.removeItem("kasse_name");
   render();
 }
 
@@ -240,18 +243,6 @@ async function pushDay() {
     return day;
   }, "Tagesabschluss gepusht von " + session.name);
 
-  // 2. GitHub-Issue mit @mentions erstellen (Benachrichtigung)
-  try {
-    const pushed = (todayFile.entries || []).filter(e => e.status === "pushed");
-    const mentions = pushed.map(e => "@" + e.user).join(" ");
-    await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/issues`, { method: "POST", body: {
-      title: `💰 Tagesabschluss ${today} – bitte abstimmen`,
-      body: `Hallo ${mentions},\\n\\nder Kassenwart hat den Tagesabschluss gepusht.\\nBitte in der Kassenapp unter „Mein Konto“ zustimmen oder ablehnen.`
-    }});
-  } catch (e) {
-    console.warn("Issue konnte nicht erstellt werden (Token braucht Issues-Rechte):", e);
-  }
-
   await loadData();
   render();
 }
@@ -296,30 +287,89 @@ async function topUp(github, amount) {
   render();
 }
 
+// ----- RECHNUNGEN (Kassenwart stellt in Rechnung, Benutzer bestätigt) -----
+async function loadInvoices() {
+  const f = await readJson("invoices.json");
+  return f && Array.isArray(f.data) ? f.data : [];
+}
+
+async function createInvoice() {
+  const user = $("#inv-user").value;
+  const amount = Math.round(parseFloat($("#inv-amt").value) * 100) / 100;
+  const text = $("#inv-txt").value.trim();
+  if (!user) return alert("Bitte Benutzer wählen.");
+  if (!amount || amount <= 0) return alert("Bitte gültigen Betrag eingeben.");
+  if (!text) return alert("Bitte einen Text eingeben.");
+  const target = (window._users || []).find(u => u.github === user);
+  await updateJson("invoices.json", list => {
+    list = list || [];
+    list.push({ id: Date.now(), user, name: target ? target.name : user, text, amount, status: "pending", createdBy: session.name, createdAt: new Date().toISOString() });
+    return list;
+  }, "Rechnung " + eur(amount) + " für " + (target ? target.name : user));
+  render();
+}
+
+async function respondInvoice(id, ok) {
+  let amount = 0;
+  await updateJson("invoices.json", list => {
+    const inv = (list || []).find(x => x.id === id && x.user === session.github && x.status === "pending");
+    if (!inv) throw new Error("Rechnung nicht mehr offen.");
+    inv.status = ok ? "approved" : "declined";
+    inv.respondedAt = new Date().toISOString();
+    amount = inv.amount;
+    return list;
+  }, (ok ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + session.name);
+  if (ok) {
+    await updateJson("users.json", users => {
+      const u = users.find(x => x.github === session.github);
+      if (u) u.balance = Math.round((u.balance - amount) * 100) / 100;
+      return users;
+    }, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
+  }
+  await loadData();
+  render();
+}
+
+// ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassenwart) -----
+const appUrl = () => location.origin + location.pathname;
+function waLink(user, text) {
+  let p = ((user && user.phone) || "").replace(/[^0-9+]/g, "").replace(/^\+/, "");
+  if (p.startsWith("00")) p = p.slice(2);
+  else if (p.startsWith("0")) p = "49" + p.slice(1);
+  return "https://wa.me/" + p + "?text=" + encodeURIComponent(text);
+}
+const waBtn = (user, text) => `<a class="wa" href="${waLink(user, text)}" target="_blank" rel="noopener">WhatsApp</a>`;
+
 // ===== ADMIN =====
+const slug = n => n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "user";
+
 async function addUser() {
-  const ghUser = $("#nu-github").value.trim();
   const name = $("#nu-name").value.trim();
   const role = $("#nu-role").value;
-  if (!ghUser || !name) return alert("GitHub-Name und Anzeigename erforderlich.");
+  const phone = $("#nu-phone").value.trim();
+  if (!name) return alert("Name erforderlich.");
   await updateJson("users.json", users => {
     users = users || [];
-    if (users.find(u => u.github === ghUser)) throw new Error("Benutzer existiert bereits.");
-    users.push({ github: ghUser, name, role, balance: 0 });
+    if (users.find(u => u.name.trim().toLowerCase() === name.toLowerCase())) throw new Error("Name existiert bereits.");
+    let id = slug(name), n = 2;
+    while (users.find(u => u.github === id)) id = slug(name) + "-" + n++;
+    users.push({ github: id, name, role, phone, balance: 0 });
     return users;
   }, "Neuer Benutzer: " + name);
   render();
 }
 
-async function saveRole(i) {
+async function saveUser(i) {
   const newRole = $("#role-" + i).value;
+  const phone = $("#phone-" + i).value.trim();
   const target = (window._adminUsers || [])[i];
   if (target && target.github === session.github && newRole !== "admin")
     return alert("Du kannst dir die Admin-Rolle nicht selbst entziehen.");
   await updateJson("users.json", users => {
-    users[i].role = $("#role-" + i).value;
+    users[i].role = newRole;
+    users[i].phone = phone;
     return users;
-  }, "Rolle geändert (Benutzer " + (i + 1) + ")");
+  }, "Benutzer geändert (Nr. " + (i + 1) + ")");
   render();
 }
 
@@ -387,9 +437,9 @@ function renderLogin() {
       <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
       <h1>Kasse FRW 10</h1>
       <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
-      <label for="login-name">Dein Name</label>
+      <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
       <input id="login-name" placeholder="z.B. Max" autocomplete="username">
-      <label for="login-token">GitHub-Token</label>
+      <label for="login-token">Zugangs-Token</label>
       <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="current-password">
       <button class="primary" onclick="login()">Anmelden</button>
       <p class="mut" style="margin-top:18px;text-align:center">Das Token wird nur in diesem Browser-Tab gespeichert.</p>
@@ -533,20 +583,34 @@ async function shareList() {
 }
 
 // ----- TAB: KONTO -----
-function renderKonto() {
+async function renderKonto() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   const pending = my.find(e => e.status === "pushed");
   const bal = session.user.balance;
+  const invoices = (await loadInvoices()).filter(i => i.user === session.github).reverse();
+  const pendingInv = invoices.filter(i => i.status === "pending");
 
   const pendingHtml = pending ? `
     <div class="card pending">
-      <h3>Abstimmung offen</h3>
+      <h3>Tagesabschluss bestätigen</h3>
       <div class="mut" style="margin:-6px 0 8px">gepusht von ${esc(pending.pushedBy)}</div>
       ${itemRows(pending)}
       <div class="row"><b>Summe</b><b>${eur(sum(pending))}</b></div>
       <button class="ok" onclick="respond(true)">✔ Zustimmen &amp; bezahlen</button>
       <button class="bad" onclick="respond(false)">✘ Ablehnen</button>
     </div>` : "";
+
+  const invoiceHtml = pendingInv.map(i => `
+    <div class="card pending">
+      <h3>Rechnung bestätigen</h3>
+      <div class="mut" style="margin:-6px 0 8px">von ${esc(i.createdBy)}</div>
+      <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>
+      <button class="ok" onclick="respondInvoice(${i.id}, true)">✔ Bestätigen &amp; bezahlen</button>
+      <button class="bad" onclick="respondInvoice(${i.id}, false)">✘ Ablehnen</button>
+    </div>`).join("");
+
+  const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
+  const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
 
   const entriesHtml = my.length ? my.map(e => `
     <div class="card">
@@ -559,9 +623,11 @@ function renderKonto() {
     <h2>Mein Konto</h2>
     <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
     ${lowNotice()}
+    ${invoiceHtml}
     ${pendingHtml}
     <h2 style="margin-top:26px">Heute</h2>
-    ${entriesHtml}`;
+    ${entriesHtml}
+    ${invListHtml}`;
 }
 
 // ----- TAB: HISTORIE -----
@@ -642,14 +708,30 @@ async function renderKasse() {
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
   window._users = users;
+  const invoices = (await loadInvoices()).reverse();
   const entries = todayFile.entries || [];
   const openCount = entries.filter(e => e.status === "open").length;
+  const [y, m, d] = dayStr().split("-");
+  const byId = id => users.find(u => u.github === id);
 
   main.innerHTML = `
     <h2>Kassenwart</h2>
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     <div class="card" style="margin-top:18px"><h3>Einträge heute</h3>
-      ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small></span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
+      ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
+    </div>
+    <div class="card"><h3>Rechnung stellen</h3>
+      <div class="mut" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
+      <label for="inv-user">Benutzer</label>
+      <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
+      <label for="inv-amt">Betrag in €</label>
+      <input id="inv-amt" type="number" inputmode="decimal" step="0.01" min="0">
+      <label for="inv-txt">Text</label>
+      <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
+      <button class="primary" onclick="createInvoice()">In Rechnung stellen</button>
+    </div>
+    <div class="card"><h3>Rechnungen</h3>
+      ${invoices.slice(0, 15).map(i => `<div class="row"><span class="l"><b>${esc(i.name)}</b><small>${esc(i.text)}</small>${i.status === "pending" ? waBtn(byId(i.user), `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("") || `<div class="mut">Keine Rechnungen</div>`}
     </div>
     <div class="card"><h3>Guthaben-Übersicht</h3>
       <div class="kpis two" style="margin:0 0 8px">
@@ -689,18 +771,23 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
+    <div class="card"><div class="mut">Benutzer melden sich mit ihrem <b>Namen</b> und dem gemeinsamen <b>Zugangs-Token</b> an. Ein eigenes GitHub-Konto brauchen sie nicht.</div></div>
     ${users.map((u, i) => `<div class="card">
-      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>${esc(u.github)}</small></span></div>
-      <div class="eig"><select id="role-${i}">
+      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Login-Name: ${esc(u.name)}</small></span></div>
+      <label for="role-${i}">Rolle</label>
+      <select id="role-${i}">
         ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
-      </select><button class="primary" onclick="saveRole(${i})">Speichern</button></div>
+      </select>
+      <label for="phone-${i}">Handynummer (für WhatsApp)</label>
+      <input id="phone-${i}" type="tel" value="${esc(u.phone || "")}" placeholder="z.B. 0171 1234567">
+      <button class="primary" onclick="saveUser(${i})">Speichern</button>
     </div>`).join("")}
     <div class="card">
       <h3>Neuer Benutzer</h3>
-      <label for="nu-github">GitHub-Username</label><input id="nu-github" autocapitalize="off">
-      <label for="nu-name">Anzeigename</label><input id="nu-name">
+      <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
       <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
+      <label for="nu-phone">Handynummer (optional)</label><input id="nu-phone" type="tel" placeholder="z.B. 0171 1234567">
       <button class="primary" onclick="addUser()">Anlegen</button>
     </div>
     <div class="card">
@@ -714,9 +801,10 @@ async function renderAdmin() {
 // ===== BOOT =====
 async function boot() {
   const t = sessionStorage.getItem("kasse_token");
-  if (!t) return render();
+  const n = sessionStorage.getItem("kasse_name");
+  if (!t || !n) return render();
   try {
-    await establishSession(t, null);
+    await establishSession(t, n);
     render();
   } catch (e) {
     logout();
