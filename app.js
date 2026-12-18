@@ -10,6 +10,9 @@ const CFG = {
   api: "https://api.github.com"
 };
 
+// ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
+const VERSION = "26.12.18-1";
+
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
 let config = null;         // config.json
@@ -386,6 +389,7 @@ function renderLogin() {
       <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="current-password">
       <button class="primary" onclick="login()">Anmelden</button>
       <p class="mut" style="margin-top:18px;text-align:center">Das Token wird nur in diesem Browser-Tab gespeichert.</p>
+      <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
 
@@ -409,6 +413,7 @@ function render() {
         <button class="sm" onclick="logout()">Abmelden</button></div>
     </div>
     <main id="main"></main>
+    <div class="ver">Version ${VERSION}</div>
     <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
 
   const renderers = {
