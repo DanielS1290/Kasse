@@ -112,7 +112,7 @@ async function establishSession(token, nameInput) {
   const u = users.find(x =>
     x.github === me.login && (!nameInput || x.name.toLowerCase() === nameInput.toLowerCase())
   );
-  if (!u) throw new Error("Kein Konto gefunden – bitte Admin kontaktieren.");
+  if (!u) throw new Error("Kein Konto gefunden. GitHub-Login: " + me.login + " | users.json gelesen: " + (usersFile ? "ja (" + users.length + " Einträge)" : "NEIN (Token-Zugriff auf Kasse_data?)"));
   session = { token, github: me.login, role: u.role, name: u.name, user: u };
   sessionStorage.setItem("kasse_token", token);
   await loadData();
