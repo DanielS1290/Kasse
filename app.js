@@ -288,7 +288,7 @@ async function saveRole(i) {
   await updateJson("users.json", users => {
     users[i].role = $("#role-" + i).value;
     return users;
-  }, "Rolle geändert: " + users[i].name);
+  }, "Rolle geändert (Benutzer " + (i + 1) + ")");
   render();
 }
 
@@ -329,39 +329,59 @@ async function loadAllDays(limit = 90) {
 }
 
 // ===== RENDER =====
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ICON = {
+  fire: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2M14.5 17.5C14.22 17.74 13.76 18 13.4 18.1C12.28 18.5 11.16 17.94 10.5 17.28C11.69 17 12.4 16.12 12.61 15.23C12.78 14.43 12.46 13.77 12.33 13C12.21 12.26 12.23 11.63 12.5 10.94C12.69 11.32 12.89 11.7 13.13 12C13.9 13 15.11 13.44 15.37 14.8C15.41 14.94 15.43 15.08 15.43 15.23C15.46 16.05 15.1 16.95 14.5 17.5H14.5Z",
+  plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  list: "M7,5H21V7H7V5M7,13V11H21V13H7M4,4.5A1.5,1.5 0 0,1 5.5,6A1.5,1.5 0 0,1 4,7.5A1.5,1.5 0 0,1 2.5,6A1.5,1.5 0 0,1 4,4.5M4,10.5A1.5,1.5 0 0,1 5.5,12A1.5,1.5 0 0,1 4,13.5A1.5,1.5 0 0,1 2.5,12A1.5,1.5 0 0,1 4,10.5M7,19V17H21V19H7M4,16.5A1.5,1.5 0 0,1 5.5,18A1.5,1.5 0 0,1 4,19.5A1.5,1.5 0 0,1 2.5,18A1.5,1.5 0 0,1 4,16.5Z",
+  user: "M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z",
+  history: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
+  cash: "M3,6H21V18H3V6M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9M7,8A2,2 0 0,1 5,10V14A2,2 0 0,1 7,16H17A2,2 0 0,1 19,14V10A2,2 0 0,1 17,8H7Z",
+  chart: "M22,21H2V3H4V19H6V10H10V19H12V6H16V19H18V14H22V21Z",
+  tools: "M21.71 20.29L20.29 21.71A1 1 0 0 1 18.88 21.71L7 9.85A3.81 3.81 0 0 1 6 10A4 4 0 0 1 2.22 4.7L4.76 7.24L5.29 6.71L6.71 5.29L7.24 4.76L4.7 2.22A4 4 0 0 1 10 6A3.81 3.81 0 0 1 9.85 7L21.71 18.88A1 1 0 0 1 21.71 20.29M2.29 18.88A1 1 0 0 0 2.29 20.29L3.71 21.71A1 1 0 0 0 5.12 21.71L10.59 16.25L7.76 13.42M20 2L16 4V6L13.83 8.17L15.83 10.17L18 8H20L22 4Z"
+};
+const ico = n => `<svg class="i" viewBox="0 0 24 24"><path d="${ICON[n]}"/></svg>`;
+const itemsText = e => (e.items || []).map(i => `${i.qty}× ${esc(i.name || i.article)}`).join(", ");
+const chip = s => `<span class="chip ${s}">${statusLabel(s)}</span>`;
+const itemRows = e => (e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b></div>`).join("");
+const loading = t => `<div class="card mut">${t}</div>`;
+
 function renderLogin() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
-      <h1>🔥 Kassenapp Feuerwache</h1>
-      <input id="login-name" placeholder="Dein Name (z.B. Max)">
-      <input id="login-token" type="password" placeholder="GitHub Fine-Grained Token">
-      <button onclick="login()">Anmelden</button>
-      <small>Token wird nur lokal im Browser (sessionStorage) gespeichert.<br>
-      Fine-Grained Token mit „Contents: Read/Write“ + „Issues: Read/Write“ auf das Daten-Repo erstellen.</small>
+      <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
+      <h1>Kassenapp Feuerwache</h1>
+      <div class="mut">Frühstück &amp; Mahlzeiten</div>
+      <label for="login-name">Dein Name</label>
+      <input id="login-name" placeholder="z.B. Max" autocomplete="username">
+      <label for="login-token">GitHub-Token</label>
+      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="current-password">
+      <button class="primary" onclick="login()">Anmelden</button>
+      <p class="mut" style="margin-top:18px;text-align:center">Das Token wird nur in diesem Browser-Tab gespeichert.</p>
     </div>`;
 }
 
 function render() {
   if (!session) return renderLogin();
-  const app = document.querySelector("#app");
 
   const tabs = [
-    ["eintragen", "Eintragen"],
-    ["broetchen", "Brötchen"],
-    ["konto", "Mein Konto"],
-    ["historie", "Historie"]
+    ["eintragen", "Eintragen", "plus"],
+    ["broetchen", "Brötchen", "list"],
+    ["konto", "Konto", "user"],
+    ["historie", "Historie", "history"]
   ];
-  if (session.role !== "user") tabs.push(["kasse", "Kassenwart"]);
-  if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik"]);
-  if (session.role === "admin") tabs.push(["admin", "Admin"]);
+  if (session.role !== "user") tabs.push(["kasse", "Kasse", "cash"]);
+  if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
+  if (session.role === "admin") tabs.push(["admin", "Admin", "tools"]);
 
-  app.innerHTML = `
-    <header>
-      <h1>🔥 Kassenapp</h1>
-      <div><span>${session.name}</span> <small>(${session.role})</small> <button onclick="logout()">Abmelden</button></div>
-    </header>
-    <nav>${tabs.map(t => `<button class="${t[0]===activeTab?"active":""}" onclick="setTab('${t[0]}')">${t[1]}</button>`).join("")}</nav>
-    <main id="main"></main>`;
+  document.querySelector("#app").innerHTML = `
+    <div class="top">
+      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse</h1></div>
+      <div class="who"><div><b>${esc(session.name)}</b><span>${esc(session.role)}</span></div>
+        <button class="sm" onclick="logout()">Abmelden</button></div>
+    </div>
+    <main id="main"></main>
+    <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
 
   const renderers = {
     eintragen: renderEintragen,
@@ -372,116 +392,125 @@ function render() {
     kasse: renderKasse,
     admin: renderAdmin
   };
-  renderers[activeTab]();
+  (renderers[activeTab] || renderEintragen)();
 }
 
 function setTab(t) {
   activeTab = t;
   render();
+  window.scrollTo(0, 0);
 }
+
+const addMealById = id => addMeal(config.meals.find(m => m.id === id));
 
 // ----- TAB: EINTRAGEN -----
 function renderEintragen() {
+  const max = config.breakfast.rolls;
   const rollBtns = config.rolls.map(r => {
     const count = breakfastPicks.filter(p => p === r.id).length;
-    return `<button onclick="pickRoll('${r.id}')">${r.name} <small>(${count})</small></button>`;
+    return `<button class="opt" onclick="pickRoll('${r.id}')">${esc(r.name)}${count ? `<span class="badge">${count}</span>` : ""}</button>`;
   }).join("");
 
   const picksHtml = breakfastPicks.length
-    ? `<p>Gewählt: ${breakfastPicks.map((p, idx) => {
+    ? `<div class="picks">${breakfastPicks.map((p, idx) => {
         const r = config.rolls.find(x => x.id === p) || { name: p };
-        return `<span style="margin-right:8px">${r.name} <a href="#" onclick="removeRoll(${idx});return false">✕</a></span>`;
-      }).join("")}</p>`
-    : "";
+        return `<span class="pick">${esc(r.name)} <u onclick="removeRoll(${idx})">✕</u></span>`;
+      }).join("")}</div>` : "";
+
+  const dots = Array.from({ length: max }, (_, i) => `<i class="${i < breakfastPicks.length ? "on" : ""}"></i>`).join("");
 
   document.querySelector("#main").innerHTML = `
     <h2>Heute eintragen</h2>
-    <section>
-      <h3>Frühstück (${config.breakfast.rolls} Brötchen zur Auswahl) – ${eur(config.breakfast.price)}</h3>
+    <div class="card">
+      <h3>Frühstück · ${eur(config.breakfast.price)}</h3>
+      <div class="mut" style="margin:-6px 0 12px">Wähle ${max} Brötchen</div>
       <div class="grid">${rollBtns}</div>
+      <div class="dots">${dots}</div>
       ${picksHtml}
-      <p>Ausgewählt: ${breakfastPicks.length} / ${config.breakfast.rolls}
-        ${breakfastPicks.length === config.breakfast.rolls ? '<button onclick="submitBreakfast()">Frühstück buchen</button>' : ''}</p>
-    </section>
-    <section>
+      <button class="primary" ${breakfastPicks.length === max ? "" : "disabled"} onclick="submitBreakfast()">Frühstück buchen (${breakfastPicks.length}/${max})</button>
+    </div>
+    <div class="card">
       <h3>Weitere Mahlzeiten</h3>
-      <div class="grid">${config.meals.map(m => `<button onclick='addMeal(${JSON.stringify(m)})'>${m.name} – ${eur(m.price)}</button>`).join("")}</div>
-    </section>`;
+      <div class="grid">${config.meals.map(m => `<button class="opt meal" onclick="addMealById('${m.id}')"><b>${esc(m.name)}</b><span>${eur(m.price)}</span></button>`).join("")}</div>
+    </div>`;
 }
 
 // ----- TAB: BRÖTCHEN -----
 function renderBroetchen() {
-  const counts = rollCounts();
-  const entries = Object.entries(counts);
+  const entries = Object.entries(rollCounts()).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((a, [, q]) => a + q, 0);
   document.querySelector("#main").innerHTML = `
-    <h2>Brötchen heute (${dayStr()})</h2>
-    <p><strong>Gesamt zur Vorbereitung: ${total} Brötchen</strong></p>
-    <table>${entries.length ? entries.map(([n, q]) => `<tr><td>${n}</td><td>${q}</td></tr>`).join("") : "<tr><td colspan='2'>Noch keine Einträge</td></tr>"}</table>`;
+    <h2>Brötchen heute</h2>
+    <div class="kpis two">
+      <div class="kpi big"><b>${total}</b><span>Brötchen gesamt</span></div>
+      <div class="kpi big"><b>${(todayFile.entries || []).filter(e => e.status !== "declined").length}</b><span>Bestellungen</span></div>
+    </div>
+    <div class="card">${entries.length ? entries.map(([n, q]) => `<div class="row"><span class="l">${esc(n)}</span><b>${q}</b></div>`).join("") : `<div class="mut">Noch keine Einträge</div>`}</div>`;
 }
 
 // ----- TAB: KONTO -----
 function renderKonto() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   const pending = my.find(e => e.status === "pushed");
+  const bal = session.user.balance;
 
   const pendingHtml = pending ? `
-    <div class="pending">
-      <h3>⚠️ Abstimmung offen (gepusht von ${pending.pushedBy})</h3>
-      <table>${pending.items.map(i => `<tr><td>${i.qty}× ${i.name || i.article}</td><td>${eur(i.price * i.qty)}</td></tr>`).join("")}</table>
-      <p><strong>Summe: ${eur(sum(pending))}</strong></p>
-      <button onclick="respond(true)">✔ Zustimmen & bezahlen</button>
-      <button onclick="respond(false)">✘ Ablehnen</button>
+    <div class="card pending">
+      <h3>Abstimmung offen</h3>
+      <div class="mut" style="margin:-6px 0 8px">gepusht von ${esc(pending.pushedBy)}</div>
+      ${itemRows(pending)}
+      <div class="row"><b>Summe</b><b>${eur(sum(pending))}</b></div>
+      <button class="ok" onclick="respond(true)">✔ Zustimmen &amp; bezahlen</button>
+      <button class="bad" onclick="respond(false)">✘ Ablehnen</button>
     </div>` : "";
 
-  const historyHtml = my.length ? my.map(e => `
-    <details><summary>${statusLabel(e.status)} – ${eur(sum(e))}</summary>
-      <table>${e.items.map(i => `<tr><td>${i.qty}× ${i.name || i.article}</td><td>${eur(i.price * i.qty)}</td></tr>`).join("")}</table>
-    </details>`).join("") : "<p>Heute noch nichts eingetragen.</p>";
+  const entriesHtml = my.length ? my.map(e => `
+    <div class="card">
+      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b></div>
+      ${itemRows(e)}
+    </div>`).join("") : `<div class="card mut">Heute noch nichts eingetragen.</div>`;
 
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <p class="balance">Guthaben: <strong>${eur(session.user.balance)}</strong></p>
+    <div class="kpi big"><b class="${bal < 0 ? "neg" : "pos"}">${eur(bal)}</b><span>Guthaben</span></div>
     ${pendingHtml}
-    <h3>Meine Einträge heute</h3>
-    ${historyHtml}`;
+    <h2 style="margin-top:26px">Heute</h2>
+    ${entriesHtml}`;
 }
 
 // ----- TAB: HISTORIE -----
 async function renderHistorie() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>📅 Historie</h2><p>Lade Daten...</p>`;
+  main.innerHTML = `<h2>Historie</h2>${loading("Lade Daten …")}`;
   const files = await listDayFiles();
-  let html = `<h2>📅 Historie (letzte 30 Tage)</h2><table><tr><th>Datum</th><th>Einträge</th><th>Summe</th><th>Status</th></tr>`;
+  let html = `<h2>Historie</h2>`;
+  let any = false;
 
   for (const f of files.slice(0, 30)) {
     const day = await loadDayFile(f);
     if (!day) continue;
-    const myEntries = day.entries.filter(e => e.user === session.github);
-    if (session.role === "user" && myEntries.length === 0) continue;
-    const allEntries = session.role === "user" ? myEntries : day.entries;
-    const sumDay = allEntries.reduce((s, e) => s + sum(e), 0);
-    const statuses = [...new Set(allEntries.map(e => statusLabel(e.status)))].join(", ");
-    html += `<tr>
-      <td>${day.date}</td>
-      <td>${allEntries.map(e => e.items.map(i => `${i.qty}× ${i.name||i.article}`).join(", ")).join("<br>") || "–"}</td>
-      <td>${eur(sumDay)}</td>
-      <td>${statuses || "–"}</td>
-    </tr>`;
+    const mine = day.entries.filter(e => e.user === session.github);
+    if (session.role === "user" && mine.length === 0) continue;
+    const list = session.role === "user" ? mine : day.entries;
+    if (!list.length) continue;
+    any = true;
+    const [y, m, d] = day.date.split("-");
+    html += `<div class="card">
+      <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(list.reduce((s, e) => s + sum(e), 0))}</b></div>
+      ${list.map(e => `<div class="row"><span class="l">${session.role === "user" ? "" : `<b>${esc(e.name || e.user)}</b> · `}${itemsText(e) || "–"}</span>${chip(e.status)}</div>`).join("")}
+    </div>`;
   }
-  main.innerHTML = html + "</table>";
+  main.innerHTML = html + (any ? "" : `<div class="card mut">Keine Einträge vorhanden.</div>`);
 }
 
 // ----- TAB: STATISTIK -----
 async function renderStatistik() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>📊 Statistik</h2><p>Lade alle Daten (letzte 90 Tage)...</p>`;
+  main.innerHTML = `<h2>Statistik</h2>${loading("Lade Daten (letzte 90 Tage) …")}`;
   const days = await loadAllDays(90);
 
-  const perUser = {};
-  const perArticle = {};
-  let grandTotal = 0;
-  let rollTotal = 0;
+  const perUser = {}, perArticle = {};
+  let grandTotal = 0, rollTotal = 0;
   const dayCount = days.length || 1;
 
   for (const day of days) {
@@ -501,70 +530,80 @@ async function renderStatistik() {
     }
   }
 
-  const userRows = Object.values(perUser).sort((a,b) => b.total - a.total)
-    .map(u => `<tr><td>${u.name}</td><td>${u.count}</td><td>${eur(u.total)}</td><td>${eur(u.total / dayCount)}</td></tr>`).join("") || "<tr><td colspan='4'>Keine Daten</td></tr>";
-
-  const articleRows = Object.values(perArticle).sort((a,b) => b.count - a.count)
-    .map(a => `<tr><td>${a.name}</td><td>${a.count}×</td><td>${eur(a.total)}</td></tr>`).join("") || "<tr><td colspan='3'>Keine Daten</td></tr>";
+  const bars = (arr, valFn, labelFn) => {
+    const max = Math.max(...arr.map(valFn), 1);
+    return arr.map(x => `<div class="hb"><span>${esc(x.name)}</span><div><u style="width:${Math.max(valFn(x) / max * 100, 2)}%"></u></div><b>${labelFn(x)}</b></div>`).join("") || `<div class="mut">Keine Daten</div>`;
+  };
+  const users = Object.values(perUser).sort((a, b) => b.total - a.total);
+  const arts = Object.values(perArticle).sort((a, b) => b.count - a.count);
 
   main.innerHTML = `
-    <h2>📊 Statistik (letzte ${dayCount} Tage)</h2>
-    <p><strong>Gesamtausgaben: ${eur(grandTotal)}</strong> | Ø pro Tag: ${eur(grandTotal / dayCount)} | Brötchen gesamt: ${rollTotal}</p>
-    <h3>Pro Benutzer</h3>
-    <table><tr><th>Name</th><th>Einträge</th><th>Gesamt</th><th>Ø/Tag</th></tr>${userRows}</table>
-    <h3>Pro Artikel</h3>
-    <table><tr><th>Artikel</th><th>Anzahl</th><th>Umsatz</th></tr>${articleRows}</table>`;
+    <h2>Statistik</h2>
+    <div class="mut" style="margin:-8px 0 4px">letzte ${dayCount} Tage</div>
+    <div class="kpis">
+      <div class="kpi"><b>${eur(grandTotal)}</b><span>Gesamt</span></div>
+      <div class="kpi"><b>${eur(grandTotal / dayCount)}</b><span>Ø pro Tag</span></div>
+      <div class="kpi"><b>${rollTotal}</b><span>Brötchen</span></div>
+    </div>
+    <div class="card"><h3>Pro Benutzer</h3>${bars(users, u => u.total, u => eur(u.total))}</div>
+    <div class="card"><h3>Pro Artikel</h3>${bars(arts, a => a.count, a => a.count + "×")}</div>`;
 }
 
 // ----- TAB: KASSENWART -----
 async function renderKasse() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>Kassenwart</h2><p>Lade...</p>`;
+  main.innerHTML = `<h2>Kassenwart</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
   const entries = todayFile.entries || [];
   const openCount = entries.filter(e => e.status === "open").length;
 
   main.innerHTML = `
-    <h2>Kassenwart – ${dayStr()}</h2>
-    <p><button ${openCount ? 'onclick="pushDay()"' : "disabled"}>📤 Alle offenen Beträge pushen (${openCount} offen)</button></p>
-    <h3>Einträge heute</h3>
-    <table><tr><th>Name</th><th>Positionen</th><th>Summe</th><th>Status</th></tr>
-    ${entries.map(e => `<tr><td>${e.name || e.user}</td><td>${e.items.map(i => `${i.qty}× ${i.name || i.article}`).join(", ")}</td><td>${eur(sum(e))}</td><td>${statusLabel(e.status)}</td></tr>`).join("") || "<tr><td colspan='4'>Keine Einträge</td></tr>"}</table>
-    <h3>Guthaben aufladen</h3>
-    <table><tr><th>Name</th><th>Guthaben</th><th>Aktion</th></tr>
-    ${users.map(u => `<tr><td>${u.name}</td><td>${eur(u.balance)}</td><td>
-      <button onclick="topUp('${u.github}',15)">+15 €</button>
-      <button onclick="topUp('${u.github}',30)">+30 €</button>
-      <button onclick="topUp('${u.github}',50)">+50 €</button>
-      <input id="amt-${u.github}" type="number" step="0.01" min="0" style="width:70px" placeholder="€">
-      <button onclick="topUp('${u.github}', parseFloat(document.querySelector('#amt-${u.github}').value))">+Eigen</button>
-    </td></tr>`).join("")}</table>`;
+    <h2>Kassenwart</h2>
+    <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
+    <div class="card" style="margin-top:18px"><h3>Einträge heute</h3>
+      ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small></span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
+    </div>
+    <h2 style="margin-top:26px">Guthaben aufladen</h2>
+    ${users.map(u => `<div class="card">
+      <div class="row" style="padding-top:0"><b>${esc(u.name)}</b><b class="${u.balance < 0 ? "neg" : "pos"}">${eur(u.balance)}</b></div>
+      <div class="chips">
+        ${[15, 30, 50].map(a => `<button class="primary" onclick="topUp('${u.github}',${a})">+${a} €</button>`).join("")}
+      </div>
+      <div class="eig"><input id="amt-${u.github}" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Betrag in €">
+        <button class="primary" onclick="topUp('${u.github}', parseFloat(document.querySelector('#amt-${u.github}').value))">Buchen</button></div>
+    </div>`).join("")}`;
 }
 
 // ----- TAB: ADMIN -----
 async function renderAdmin() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>Admin</h2><p>Lade...</p>`;
+  main.innerHTML = `<h2>Admin</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <h3>Benutzer & Rollen</h3>
-    <table><tr><th>GitHub</th><th>Name</th><th>Rolle</th><th></th></tr>
-    ${users.map((u, i) => `<tr><td>${u.github}</td><td>${u.name}</td><td>
-      <select id="role-${i}">
-        ${["user","kassenwart","admin"].map(r => `<option value="${r}" ${u.role===r?"selected":""}>${r}</option>`).join("")}
-      </select></td><td><button onclick="saveRole(${i})">Speichern</button></td></tr>`).join("")}</table>
-    <h4>Neuer Benutzer</h4>
-    <input id="nu-github" placeholder="GitHub-Username">
-    <input id="nu-name" placeholder="Anzeigename">
-    <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
-    <button onclick="addUser()">Anlegen</button>
-    <h3>Artikel & Preise (config.json)</h3>
-    <textarea id="config-editor" rows="18">${JSON.stringify(config, null, 2)}</textarea><br>
-    <button onclick="saveConfig()">Konfiguration speichern</button>`;
+    ${users.map((u, i) => `<div class="card">
+      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>${esc(u.github)}</small></span></div>
+      <div class="eig"><select id="role-${i}">
+        ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
+      </select><button class="primary" onclick="saveRole(${i})">Speichern</button></div>
+    </div>`).join("")}
+    <div class="card">
+      <h3>Neuer Benutzer</h3>
+      <label for="nu-github">GitHub-Username</label><input id="nu-github" autocapitalize="off">
+      <label for="nu-name">Anzeigename</label><input id="nu-name">
+      <label for="nu-role">Rolle</label>
+      <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
+      <button class="primary" onclick="addUser()">Anlegen</button>
+    </div>
+    <div class="card">
+      <h3>Artikel &amp; Preise</h3>
+      <div class="mut" style="margin:-6px 0 8px">config.json</div>
+      <textarea id="config-editor" spellcheck="false">${esc(JSON.stringify(config, null, 2))}</textarea>
+      <button class="primary" onclick="saveConfig()">Konfiguration speichern</button>
+    </div>`;
 }
 
 // ===== BOOT =====
