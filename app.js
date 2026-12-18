@@ -5,8 +5,8 @@
 
 // ===== ANPASSEN: Deine Daten =====
 const CFG = {
-  owner: "DEIN-GITHUB-BENUTZERNAME",   // z.B. "maxmuster" – Besitzer des privaten Repos
-  dataRepo: "kassenapp-data",           // Name deines privaten Repos
+  owner: "DanielS1290",   // z.B. "maxmuster" – Besitzer des privaten Repos
+  dataRepo: "kasse_data",           // Name deines privaten Repos
   api: "https://api.github.com"
 };
 
