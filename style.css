@@ -94,3 +94,12 @@ nav button.on{color:#fff;border-top-color:var(--blue)}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .opt.sel{background:var(--blue);box-shadow:inset 0 0 0 2px #fff}
 .who span.neg{color:var(--red);font-weight:600}.who span.pos{color:var(--green);font-weight:600}
+.who span.warn,.warn{color:var(--amber)}.who span.warn{font-weight:600}
+.warnbox{box-shadow:inset 0 0 0 2px var(--amber);padding:14px 18px}
+.warnbox b{color:var(--amber)}
+button.bad.sm{background:#7a2a2a}
+.brand h1{white-space:nowrap;font-size:19px}
+.brand svg{width:26px;height:26px;flex:none}
+.who{gap:8px}.who div{white-space:nowrap}
+.who button.sm{padding:8px 11px;font-size:13px}
+.top{padding:16px 14px 6px 20px}

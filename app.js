@@ -153,6 +153,8 @@ async function addItems(items, label) {
       else if (ex && it.countOnly) ex.qty += it.qty;
       else e.items.push(it);
     }
+    e.log = e.log || [];
+    e.log.push({ id: Date.now(), label, items: items.map(i => ({ article: i.article, qty: i.qty })) });
     return day;
   }, label + " – " + session.name);
   await loadData();
@@ -177,8 +179,28 @@ async function submitBreakfast() {
     return { article: id, name: r.name, price: 0, qty: 1, countOnly: true };
   });
   items.push({ article: "fruehstueck", name: "Frühstück", price: config.breakfast.price, qty: 1 });
+  const label = "Frühstück (" + items.filter(i => i.countOnly).map(i => i.name).join(", ") + ")";
   breakfastPicks = [];
-  await addItems(items, "Frühstück");
+  await addItems(items, label);
+}
+
+async function cancelBooking(id) {
+  if (!confirm("Diese Buchung stornieren?")) return;
+  await updateJson(dayPath(), day => {
+    const e = (day.entries || []).find(x => x.user === session.github && x.status === "open");
+    const b = e && (e.log || []).find(l => l.id === id);
+    if (!b) throw new Error("Buchung nicht mehr vorhanden.");
+    for (const it of b.items) {
+      const ex = e.items.find(i => i.article === it.article);
+      if (ex) ex.qty -= it.qty;
+    }
+    e.items = e.items.filter(i => i.qty > 0);
+    e.log = e.log.filter(l => l.id !== id);
+    if (!e.items.length) day.entries = day.entries.filter(x => x !== e);
+    return day;
+  }, "Storno – " + session.name);
+  await loadData();
+  render();
 }
 
 const addMeal = m => addItems([{ article: m.id, name: m.name, price: m.price, qty: 1 }], m.name);
@@ -331,6 +353,10 @@ async function loadAllDays(limit = 90) {
 }
 
 // ===== RENDER =====
+const lowLimit = () => (config && config.lowBalance) ?? 10;
+const balClass = b => (b ?? 0) < 0 ? "neg" : (b ?? 0) < lowLimit() ? "warn" : "pos";
+const lowNotice = () => (session.user.balance ?? 0) < lowLimit()
+  ? `<div class="card warnbox"><b>Guthaben niedrig (${eur(session.user.balance)})</b><div class="mut">Bitte beim Kassenwart aufladen.</div></div>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
   fire: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2M14.5 17.5C14.22 17.74 13.76 18 13.4 18.1C12.28 18.5 11.16 17.94 10.5 17.28C11.69 17 12.4 16.12 12.61 15.23C12.78 14.43 12.46 13.77 12.33 13C12.21 12.26 12.23 11.63 12.5 10.94C12.69 11.32 12.89 11.7 13.13 12C13.9 13 15.11 13.44 15.37 14.8C15.41 14.94 15.43 15.08 15.43 15.23C15.46 16.05 15.1 16.95 14.5 17.5H14.5Z",
@@ -379,7 +405,7 @@ function render() {
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse FRW 10</h1></div>
-      <div class="who"><div><b>${esc(session.name)}</b><span class="${(session.user.balance ?? 0) < 0 ? "neg" : "pos"}">${eur(session.user.balance)}</span></div>
+      <div class="who"><div><b>${esc(session.name)}</b><span class="${balClass(session.user.balance)}">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div>
         <button class="sm" onclick="logout()">Abmelden</button></div>
     </div>
     <main id="main"></main>
@@ -423,6 +449,7 @@ function renderEintragen() {
 
   document.querySelector("#main").innerHTML = `
     <h2>Heute eintragen</h2>
+    ${lowNotice()}
     <div class="card">
       <h3>Frühstück · ${eur(config.breakfast.price)}</h3>
       <div class="mut" style="margin:-6px 0 12px">${max === 1 ? "Wähle 1 Brötchen" : `Wähle ${max} Brötchen`}</div>
@@ -469,11 +496,13 @@ function renderKonto() {
     <div class="card">
       <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b></div>
       ${itemRows(e)}
+      ${e.status === "open" && (e.log || []).length ? `<div class="mut" style="margin:14px 0 2px">Buchungen</div>${e.log.map(l => `<div class="row"><span class="l">${esc(l.label)}</span><button class="sm bad" onclick="cancelBooking(${l.id})">Stornieren</button></div>`).join("")}` : ""}
     </div>`).join("") : `<div class="card mut">Heute noch nichts eingetragen.</div>`;
 
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big"><b class="${bal < 0 ? "neg" : "pos"}">${eur(bal)}</b><span>Guthaben</span></div>
+    <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
+    ${lowNotice()}
     ${pendingHtml}
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}`;
@@ -556,6 +585,7 @@ async function renderKasse() {
   main.innerHTML = `<h2>Kassenwart</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
+  window._users = users;
   const entries = todayFile.entries || [];
   const openCount = entries.filter(e => e.status === "open").length;
 
@@ -564,6 +594,14 @@ async function renderKasse() {
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     <div class="card" style="margin-top:18px"><h3>Einträge heute</h3>
       ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small></span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
+    </div>
+    <div class="card"><h3>Guthaben-Übersicht</h3>
+      <div class="kpis two" style="margin:0 0 8px">
+        <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
+        <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
+      </div>
+      ${[...users].sort((a, b) => (a.balance || 0) - (b.balance || 0)).map(u => `<div class="row"><span class="l">${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
+      <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
     </div>
     <h2 style="margin-top:26px">Guthaben aufladen</h2>
     ${users.map(u => `<div class="card">
@@ -574,6 +612,15 @@ async function renderKasse() {
       <div class="eig"><input id="amt-${u.github}" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Betrag in €">
         <button class="primary" onclick="topUp('${u.github}', parseFloat(document.querySelector('#amt-${u.github}').value))">Buchen</button></div>
     </div>`).join("")}`;
+}
+
+function exportBalances() {
+  const rows = [["Name", "GitHub", "Guthaben"], ...(window._users || []).map(u => [u.name, u.github, (u.balance || 0).toFixed(2).replace(".", ",")])];
+  const csv = "\uFEFF" + rows.map(r => r.join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = "Guthaben_FRW10_" + dayStr() + ".csv";
+  a.click();
 }
 
 // ----- TAB: ADMIN -----
