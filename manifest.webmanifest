@@ -1,6 +1,6 @@
 {
-  "name": "Kassenapp Feuerwache",
-  "short_name": "Kasse",
+  "name": "Kasse FRW 10",
+  "short_name": "Kasse FRW 10",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

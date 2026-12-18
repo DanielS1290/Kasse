@@ -77,14 +77,15 @@ async function updateJson(path, mutator, message) {
 // ===== DATEN LADEN =====
 function defaultConfig() {
   return {
-    breakfast: { rolls: 3, price: 1.50 },
+    breakfast: { rolls: 1, price: 1.50 },
     rolls: [
-      { id: "semmel", name: "Semmel" },
-      { id: "croissant", name: "Croissant" },
-      { id: "laugenstange", name: "Laugenstange" }
+      { id: "normal", name: "Normal" },
+      { id: "roggen", name: "Roggen" },
+      { id: "koerner", name: "Körner" }
     ],
     meals: [
       { id: "mittagessen", name: "Mittagessen", price: 5.00 },
+      { id: "abendessen", name: "Abendessen", price: 4.00 },
       { id: "kaffee", name: "Kaffee", price: 1.00 }
     ]
   };
@@ -159,8 +160,9 @@ async function addItems(items, label) {
 }
 
 function pickRoll(id) {
-  if (breakfastPicks.length >= config.breakfast.rolls) return;
-  breakfastPicks.push(id);
+  if (config.breakfast.rolls === 1) breakfastPicks = [id];
+  else if (breakfastPicks.length >= config.breakfast.rolls) return;
+  else breakfastPicks.push(id);
   render();
 }
 
@@ -350,8 +352,8 @@ function renderLogin() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
-      <h1>Kassenapp Feuerwache</h1>
-      <div class="mut">Frühstück &amp; Mahlzeiten</div>
+      <h1>Kasse FRW 10</h1>
+      <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
       <label for="login-name">Dein Name</label>
       <input id="login-name" placeholder="z.B. Max" autocomplete="username">
       <label for="login-token">GitHub-Token</label>
@@ -376,8 +378,8 @@ function render() {
 
   document.querySelector("#app").innerHTML = `
     <div class="top">
-      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse</h1></div>
-      <div class="who"><div><b>${esc(session.name)}</b><span>${esc(session.role)}</span></div>
+      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse FRW 10</h1></div>
+      <div class="who"><div><b>${esc(session.name)}</b><span class="${(session.user.balance ?? 0) < 0 ? "neg" : "pos"}">${eur(session.user.balance)}</span></div>
         <button class="sm" onclick="logout()">Abmelden</button></div>
     </div>
     <main id="main"></main>
@@ -408,7 +410,7 @@ function renderEintragen() {
   const max = config.breakfast.rolls;
   const rollBtns = config.rolls.map(r => {
     const count = breakfastPicks.filter(p => p === r.id).length;
-    return `<button class="opt" onclick="pickRoll('${r.id}')">${esc(r.name)}${count ? `<span class="badge">${count}</span>` : ""}</button>`;
+    return `<button class="opt ${max === 1 && count ? "sel" : ""}" onclick="pickRoll('${r.id}')">${esc(r.name)}${max > 1 && count ? `<span class="badge">${count}</span>` : ""}</button>`;
   }).join("");
 
   const picksHtml = breakfastPicks.length
@@ -423,11 +425,10 @@ function renderEintragen() {
     <h2>Heute eintragen</h2>
     <div class="card">
       <h3>Frühstück · ${eur(config.breakfast.price)}</h3>
-      <div class="mut" style="margin:-6px 0 12px">Wähle ${max} Brötchen</div>
-      <div class="grid">${rollBtns}</div>
-      <div class="dots">${dots}</div>
-      ${picksHtml}
-      <button class="primary" ${breakfastPicks.length === max ? "" : "disabled"} onclick="submitBreakfast()">Frühstück buchen (${breakfastPicks.length}/${max})</button>
+      <div class="mut" style="margin:-6px 0 12px">${max === 1 ? "Wähle 1 Brötchen" : `Wähle ${max} Brötchen`}</div>
+      <div class="${config.rolls.length === 3 ? "grid3" : "grid"}">${rollBtns}</div>
+      ${max > 1 ? `<div class="dots">${dots}</div>${picksHtml}` : ""}
+      <button class="primary" ${breakfastPicks.length === max ? "" : "disabled"} onclick="submitBreakfast()">${max === 1 ? "Frühstück buchen" : `Frühstück buchen (${breakfastPicks.length}/${max})`}</button>
     </div>
     <div class="card">
       <h3>Weitere Mahlzeiten</h3>
