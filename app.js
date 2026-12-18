@@ -54,11 +54,11 @@ async function readJson(path) {
 }
 
 async function writeJson(path, obj, message, sha) {
-  return gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/${path}`, "PUT", {
+  return gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/${path}`, { method: "PUT", body: {
     message,
     content: b64e(JSON.stringify(obj, null, 2)),
     ...(sha ? { sha } : {})
-  });
+  }});
 }
 
 // Lesen → ändern → schreiben (mit Retry bei Konflikt)
@@ -217,10 +217,10 @@ async function pushDay() {
   try {
     const pushed = (todayFile.entries || []).filter(e => e.status === "pushed");
     const mentions = pushed.map(e => "@" + e.user).join(" ");
-    await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/issues`, "POST", {
+    await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/issues`, { method: "POST", body: {
       title: `💰 Tagesabschluss ${today} – bitte abstimmen`,
       body: `Hallo ${mentions},\\n\\nder Kassenwart hat den Tagesabschluss gepusht.\\nBitte in der Kassenapp unter „Mein Konto“ zustimmen oder ablehnen.`
-    });
+    }});
   } catch (e) {
     console.warn("Issue konnte nicht erstellt werden (Token braucht Issues-Rechte):", e);
   }
