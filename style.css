@@ -103,3 +103,8 @@ button.bad.sm{background:#7a2a2a}
 .who{gap:8px}.who div{white-space:nowrap}
 .who button.sm{padding:8px 11px;font-size:13px}
 .top{padding:16px 14px 6px 20px}
+.tbl{width:100%;border-collapse:collapse;font-size:15px}
+.tbl th{color:var(--mut);font-weight:600;font-size:13px;text-align:left;padding:4px 6px 8px}
+.tbl td{padding:10px 6px;border-top:1px solid var(--line);vertical-align:top}
+.tbl .r{text-align:right;white-space:nowrap}
+.tbl tr.sum td{font-weight:800}

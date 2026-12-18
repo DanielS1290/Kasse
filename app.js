@@ -464,16 +464,63 @@ function renderEintragen() {
 }
 
 // ----- TAB: BRÖTCHEN -----
+function dayOverview() {
+  const rolls = {};
+  const people = [];
+  let mittag = 0, brot = 0;
+  for (const e of (todayFile.entries || [])) {
+    if (e.status === "declined") continue;
+    const p = { name: e.name || e.user, rolls: [], mittag: 0 };
+    for (const i of e.items) {
+      if (i.countOnly) {
+        const n = i.name || i.article;
+        rolls[n] = (rolls[n] || 0) + i.qty;
+        for (let k = 0; k < i.qty; k++) p.rolls.push(n);
+        brot += i.qty;
+      } else if (i.article === "mittagessen" || /mittag/i.test(i.name || "")) {
+        p.mittag += i.qty;
+        mittag += i.qty;
+      }
+    }
+    people.push(p);
+  }
+  people.sort((a, b) => a.name.localeCompare(b.name, "de"));
+  return { rolls, people, mittag, brot };
+}
+
 function renderBroetchen() {
-  const entries = Object.entries(rollCounts()).sort((a, b) => b[1] - a[1]);
-  const total = entries.reduce((a, [, q]) => a + q, 0);
+  const { rolls, people, mittag, brot } = dayOverview();
+  const rollRows = Object.entries(rolls).sort((a, b) => b[1] - a[1]);
+  const [y, m, d] = dayStr().split("-");
   document.querySelector("#main").innerHTML = `
-    <h2>Brötchen heute</h2>
+    <h2>Heute · ${d}.${m}.${y}</h2>
     <div class="kpis two">
-      <div class="kpi big"><b>${total}</b><span>Brötchen gesamt</span></div>
-      <div class="kpi big"><b>${(todayFile.entries || []).filter(e => e.status !== "declined").length}</b><span>Bestellungen</span></div>
+      <div class="kpi big"><b>${brot}</b><span>Brötchen</span></div>
+      <div class="kpi big"><b>${mittag}</b><span>Mittagessen</span></div>
     </div>
-    <div class="card">${entries.length ? entries.map(([n, q]) => `<div class="row"><span class="l">${esc(n)}</span><b>${q}</b></div>`).join("") : `<div class="mut">Noch keine Einträge</div>`}</div>`;
+    <div class="card"><h3>Brötchen</h3>
+      <table class="tbl"><tr><th>Sorte</th><th class="r">Anzahl</th></tr>
+      ${rollRows.map(([n, q]) => `<tr><td>${esc(n)}</td><td class="r">${q}</td></tr>`).join("") || `<tr><td colspan="2" class="mut">Noch keine Einträge</td></tr>`}
+      <tr class="sum"><td>Gesamt</td><td class="r">${brot}</td></tr></table>
+    </div>
+    <div class="card"><h3>Wer hat was?</h3>
+      <table class="tbl"><tr><th>Name</th><th>Brötchen</th><th class="r">Mittag</th></tr>
+      ${people.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.rolls.join(", ")) || "–"}</td><td class="r">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✔") : "–"}</td></tr>`).join("") || `<tr><td colspan="3" class="mut">Noch keine Einträge</td></tr>`}
+      </table>
+    </div>
+    <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
+}
+
+async function shareList() {
+  const { rolls, people, mittag, brot } = dayOverview();
+  const [y, m, d] = dayStr().split("-");
+  const text = `Kasse FRW 10 – ${d}.${m}.${y}\n\nBrötchen:\n` +
+    Object.entries(rolls).map(([n, q]) => `${n}: ${q}`).join("\n") + `\nGesamt: ${brot}\n\n` +
+    `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "");
+  try {
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); alert("Liste kopiert."); }
+  } catch (e) { if (e.name !== "AbortError") alert("Teilen nicht möglich: " + e.message); }
 }
 
 // ----- TAB: KONTO -----
