@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-2";
+const VERSION = "26.12.19-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -111,6 +111,7 @@ async function loadData() {
 // Die Benutzer brauchen kein eigenes GitHub-Konto. Die PIN steht nur als PBKDF2-Hash in users.json.
 // Token, Name und PIN bleiben auf dem Gerät gespeichert (angemeldet bleiben).
 const PIN_RE = /^\d{4}$/;
+const DEFAULT_PIN = "0000"; // Start-PIN: gilt, solange ein Benutzer keine eigene PIN gesetzt hat
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 async function hashPin(pin, salt, id) {
   const enc = new TextEncoder();
@@ -132,19 +133,15 @@ async function establishSession(token, nameInput, pin) {
   const wanted = (nameInput || "").trim().toLowerCase();
   const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
   if (!u) throw new Error("Name oder PIN falsch.");
+  let mustChange = false;
   if (u.pin) {
     if (await hashPin(pin, u.pin.salt, u.github) !== u.pin.hash) throw new Error("Name oder PIN falsch.");
   } else {
-    if (!confirm("Für " + u.name + " ist noch keine PIN gesetzt.\nDie eingegebene PIN jetzt als neue PIN festlegen?")) throw new Error("Abgebrochen.");
-    const p = await makePin(pin, u.github);
-    await updateJson("users.json", list => {
-      const t = list.find(x => x.github === u.github);
-      if (t && !t.pin) t.pin = p;
-      return list;
-    }, "PIN festgelegt: " + u.name);
-    u.pin = p;
+    // keine eigene PIN: es gilt die Start-PIN 0000, danach muss der Benutzer eine neue vergeben
+    if (pin !== DEFAULT_PIN) throw new Error("Name oder PIN falsch.");
+    mustChange = true;
   }
-  session = { token, github: u.github, role: u.role, name: u.name, user: u };
+  session = { token, github: u.github, role: u.role, name: u.name, user: u, mustChangePin: mustChange, pinForced: mustChange };
   try {
     localStorage.setItem("kasse_token", token);
     localStorage.setItem("kasse_lastname", u.name);
@@ -392,42 +389,23 @@ const slug = n => n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").repl
 async function addUser() {
   const name = $("#nu-name").value.trim();
   const role = $("#nu-role").value;
-  const pin = $("#nu-pin").value.trim();
   if (!name) return alert("Name erforderlich.");
-  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
   const existing = window._adminUsers || [];
   if (existing.find(u => u.name.trim().toLowerCase() === name.toLowerCase())) return alert("Name existiert bereits.");
   let id = slug(name), n = 2;
   while (existing.find(u => u.github === id)) id = slug(name) + "-" + n++;
-  const pinObj = await makePin(pin, id);
   await updateJson("users.json", users => {
     users = users || [];
     if (users.find(u => u.name.trim().toLowerCase() === name.toLowerCase() || u.github === id)) throw new Error("Name existiert bereits.");
-    users.push({ github: id, name, role, phone: "", balance: 0, pin: pinObj });
+    users.push({ github: id, name, role, phone: "", balance: 0 });
     return users;
   }, "Neuer Benutzer: " + name);
   render();
 }
 
-async function setPin(i) {
-  const pin = $("#pin-" + i).value.trim();
-  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
-  const target = (window._adminUsers || [])[i];
-  if (!target) return;
-  const pinObj = await makePin(pin, target.github);
-  await updateJson("users.json", users => {
-    const u = users.find(x => x.github === target.github);
-    if (!u) throw new Error("Benutzer nicht gefunden.");
-    u.pin = pinObj;
-    return users;
-  }, "PIN gesetzt: " + target.name);
-  alert("PIN für " + target.name + " gespeichert.");
-  render();
-}
-
 async function resetPin(i) {
   const target = (window._adminUsers || [])[i];
-  if (!target || !confirm("PIN von " + target.name + " zurücksetzen? Beim nächsten Login legt der Benutzer eine neue fest.")) return;
+  if (!target || !confirm("PIN von " + target.name + " auf 0000 zurücksetzen? Beim nächsten Login muss der Benutzer eine neue PIN vergeben.")) return;
   await updateJson("users.json", users => {
     const u = users.find(x => x.github === target.github);
     if (u) delete u.pin;
@@ -557,8 +535,49 @@ function renderLogin() {
     </div>`;
 }
 
+function renderChangePin() {
+  const forced = session.pinForced;
+  document.querySelector("#app").innerHTML = `
+    <div class="login">
+      <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
+      <h1>Neue PIN vergeben</h1>
+      <div class="mut">${forced ? "Du bist mit der Start-PIN 0000 angemeldet. Bitte vergib jetzt deine eigene 4-stellige PIN." : "Gib deine neue 4-stellige PIN ein."}</div>
+      <label for="pin-new">Neue PIN</label>
+      <input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password">
+      <label for="pin-new2">PIN wiederholen</label>
+      <input id="pin-new2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password">
+      <button class="primary" onclick="saveNewPin()">PIN speichern</button>
+      ${forced ? `<button onclick="logout()">Abmelden</button>` : `<button onclick="cancelPinChange()">Abbrechen</button>`}
+      <div class="ver">Version ${VERSION}</div>
+    </div>`;
+}
+
+async function saveNewPin() {
+  const p1 = $("#pin-new").value.trim(), p2 = $("#pin-new2").value.trim();
+  if (!PIN_RE.test(p1)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
+  if (p1 !== p2) return alert("Die beiden PINs stimmen nicht überein.");
+  if (p1 === DEFAULT_PIN) return alert("Bitte nicht die Start-PIN 0000 verwenden.");
+  const pinObj = await makePin(p1, session.github);
+  await updateJson("users.json", users => {
+    const u = users.find(x => x.github === session.github);
+    if (!u) throw new Error("Benutzer nicht gefunden.");
+    u.pin = pinObj;
+    return users;
+  }, "PIN geändert: " + session.name);
+  session.user.pin = pinObj;
+  session.mustChangePin = false;
+  session.pinForced = false;
+  try { localStorage.setItem("kasse_pin", p1); } catch (e) {}
+  alert("PIN gespeichert.");
+  render();
+}
+
+function startPinChange() { session.mustChangePin = true; session.pinForced = false; render(); }
+function cancelPinChange() { session.mustChangePin = false; render(); }
+
 function render() {
   if (!session) return renderLogin();
+  if (session.mustChangePin) return renderChangePin();
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -570,16 +589,19 @@ function render() {
   if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
   if (session.role === "admin") tabs.push(["admin", "Admin", "tools"]);
 
+  window._tabs = tabs.map(t => t[0]);
+  window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse FRW 10</h1></div>
       <div class="who"><div><b>${esc(session.name)}</b><span class="${balClass(session.user.balance)}">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div>
         <button class="sm" onclick="logout()">Abmelden</button></div>
     </div>
-    <main id="main"></main>
+    <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
     <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
 
+  window._dir = 0;
   const renderers = {
     eintragen: renderEintragen,
     broetchen: renderBroetchen,
@@ -738,7 +760,10 @@ async function renderKonto() {
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}
     ${invListHtml}
-    <div class="card" style="margin-top:26px"><h3>Meine Handynummer</h3>
+    <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
+      <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
+    </div>
+    <div class="card"><h3>Meine Handynummer</h3>
       <div class="mut" style="margin:-6px 0 4px">Für Erinnerungen per WhatsApp vom Kassenwart.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567">
       <button class="primary" onclick="saveMyPhone()">Speichern</button>
@@ -886,7 +911,7 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, einer <b>4-stelligen PIN</b> und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
+    <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, der <b>Start-PIN 0000</b> (beim ersten Login ändern sie sie) und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Eine vergessene PIN kannst du hier auf 0000 zurücksetzen. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
     ${users.map((u, i) => `<div class="card">
       <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Guthaben ${eur(u.balance)}</small></span></div>
       <label for="name-${i}">Name (Login-Name)</label>
@@ -896,10 +921,8 @@ async function renderAdmin() {
         ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
       </select>
       <button class="primary" onclick="saveUser(${i})">Speichern</button>
-      <label for="pin-${i}">${u.pin ? "PIN gesetzt ✔ – neue PIN (4 Ziffern)" : "Keine PIN – wird beim ersten Login festgelegt, oder hier setzen"}</label>
-      <div class="eig"><input id="pin-${i}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 Ziffern">
-        <button class="primary" onclick="setPin(${i})">Setzen</button></div>
-      ${u.pin ? `<button onclick="resetPin(${i})">PIN zurücksetzen</button>` : ""}
+      <div class="mut" style="margin-top:14px">${u.pin ? "PIN: eigene PIN gesetzt ✔" : "PIN: Start-PIN 0000 – wird beim ersten Login geändert"}</div>
+      ${u.pin ? `<button onclick="resetPin(${i})">PIN auf 0000 zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </div>`).join("")}
     <div class="card">
@@ -907,7 +930,7 @@ async function renderAdmin() {
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
       <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
-      <label for="nu-pin">PIN (4 Ziffern)</label><input id="nu-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
+      <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
     </div>
     <div class="card">
@@ -917,6 +940,29 @@ async function renderAdmin() {
       <button class="primary" onclick="saveConfig()">Konfiguration speichern</button>
     </div>`;
 }
+
+// ===== WISCHEN: Swipe nach links/rechts wechselt den Tab =====
+let touch = null;
+document.addEventListener("touchstart", e => {
+  if (!session || session.mustChangePin || e.touches.length !== 1) { touch = null; return; }
+  const t = e.touches[0];
+  const tag = ((e.target && e.target.tagName) || "").toLowerCase();
+  if (["input", "textarea", "select"].includes(tag) || t.clientX < 24 || t.clientX > window.innerWidth - 24) { touch = null; return; }
+  touch = { x: t.clientX, y: t.clientY };
+}, { passive: true });
+document.addEventListener("touchend", e => {
+  if (!touch) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+  touch = null;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  const tabs = window._tabs || [];
+  const i = tabs.indexOf(activeTab);
+  const n = dx < 0 ? i + 1 : i - 1;
+  if (i < 0 || n < 0 || n >= tabs.length) return;
+  window._dir = dx < 0 ? 1 : -1;
+  setTab(tabs[n]);
+}, { passive: true });
 
 // ===== BOOT =====
 async function boot() {
