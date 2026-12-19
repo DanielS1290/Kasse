@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-12";
+const VERSION = "26.12.19-13";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -184,6 +184,8 @@ function forgetToken() {
 function logout() {
   session = null;
   cart = {};
+  popupLater = false;
+  removePopup();
   try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); } catch (e) {}
   render();
 }
@@ -426,6 +428,18 @@ const waBtn = (user, text) => hasPhone(user)
 const dayMsg = (e, d, m) => `Hallo ${e.name || e.user}, am ${d}.${m}. sind bei dir ${eur(sum(e))} offen (${itemsText(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
 window._sent = window._sent || {};
 // Nächste Nachricht des Tagesabschlusses öffnen (ein Tipp = eine Person, Browser erlauben nur ein Fenster pro Tipp)
+function groupMsg() {
+  const [y, m, d] = dayStr().split("-");
+  const pushed = ((todayFile && todayFile.entries) || []).filter(x => x.status === "pushed");
+  const lines = pushed.map(e => `${e.name || e.user}: ${eur(sum(e))}`);
+  const total = pushed.reduce((a, e) => a + sum(e), 0);
+  return `Essensliste FRW 10 – offene Beträge vom ${d}.${m}.${y}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
+}
+function sendGroup() { window.open("https://wa.me/?text=" + encodeURIComponent(groupMsg()), "_blank"); }
+async function copyGroup() {
+  try { await navigator.clipboard.writeText(groupMsg()); alert("Text kopiert."); }
+  catch (e) { prompt("Text zum Kopieren:", groupMsg()); }
+}
 function sendNext() {
   const [y, m, d] = dayStr().split("-");
   const users = window._users || [];
@@ -631,6 +645,7 @@ function cancelPinChange() { session.mustChangePin = false; render(); }
 function render() {
   if (!session) return renderLogin();
   if (session.mustChangePin) return renderChangePin();
+  removePopup();
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -708,6 +723,7 @@ function renderEintragen() {
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
     </div>`;
+  showPendingPopup();
 }
 
 // ----- TAB: BRÖTCHEN -----
@@ -769,14 +785,7 @@ async function shareList() {
 }
 
 // ----- TAB: KONTO -----
-async function renderKonto() {
-  const my = (todayFile.entries || []).filter(e => e.user === session.github);
-  const pending = my.find(e => e.status === "pushed");
-  const bal = session.user.balance;
-  const invoices = (await loadInvoices()).filter(i => i.user === session.github).reverse();
-  const pendingInv = invoices.filter(i => i.status === "pending");
-
-  const pendingHtml = pending ? `
+const pendingDayCard = pending => pending ? `
     <div class="card pending">
       <h3>Tagesabschluss bestätigen</h3>
       <div class="mut" style="margin:-6px 0 8px">gepusht von ${esc(pending.pushedBy)}</div>
@@ -785,15 +794,42 @@ async function renderKonto() {
       <button class="ok" onclick="respond(true)">✔ Zustimmen &amp; bezahlen</button>
       <button class="bad" onclick="respond(false)">✘ Ablehnen</button>
     </div>` : "";
-
-  const invoiceHtml = pendingInv.map(i => `
+const invoiceCard = i => `
     <div class="card pending">
       <h3>Rechnung bestätigen</h3>
       <div class="mut" style="margin:-6px 0 8px">von ${esc(i.createdBy)}</div>
       <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>
       <button class="ok" onclick="respondInvoice(${i.id}, true)">✔ Bestätigen &amp; bezahlen</button>
       <button class="bad" onclick="respondInvoice(${i.id}, false)">✘ Ablehnen</button>
-    </div>`).join("");
+    </div>`;
+
+// Pop-up auf der Startseite: offene Zahlungen (Tagesabschluss / Rechnungen)
+let popupLater = false;
+function removePopup() { const p = document.querySelector("#popup"); if (p) p.remove(); }
+function closePopup() { popupLater = true; removePopup(); }
+async function showPendingPopup() {
+  removePopup();
+  if (popupLater || !session || activeTab !== "eintragen" || session.mustChangePin) return;
+  let inv = [];
+  try { inv = (await loadInvoices()).filter(i => i.user === session.github && i.status === "pending"); } catch (e) {}
+  const pending = (todayFile.entries || []).find(e => e.user === session.github && e.status === "pushed");
+  if (!pending && !inv.length) return;
+  if (activeTab !== "eintragen" || !session || document.querySelector("#popup")) return;
+  const div = document.createElement("div");
+  div.id = "popup"; div.className = "modal";
+  div.innerHTML = `<div class="sheet"><h2 style="margin-top:0">Offene Zahlung</h2>${pendingDayCard(pending)}${inv.map(invoiceCard).join("")}<button onclick="closePopup()">Später</button></div>`;
+  document.body.appendChild(div);
+}
+
+async function renderKonto() {
+  const my = (todayFile.entries || []).filter(e => e.user === session.github);
+  const pending = my.find(e => e.status === "pushed");
+  const bal = session.user.balance;
+  const invoices = (await loadInvoices()).filter(i => i.user === session.github).reverse();
+  const pendingInv = invoices.filter(i => i.status === "pending");
+
+  const pendingHtml = pendingDayCard(pending);
+  const invoiceHtml = pendingInv.map(invoiceCard).join("");
 
   const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
   const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
@@ -920,7 +956,10 @@ async function renderKasse() {
       const todo = pushed.filter(e => !window._sent[e.user] && hasPhone(byId(e.user)));
       const nophone = pushed.filter(e => !hasPhone(byId(e.user)));
       return `<div class="card" style="margin-top:18px"><h3>Offene Beträge per WhatsApp senden</h3>
-        <button class="primary" style="margin-top:0" ${todo.length ? 'onclick="sendNext()"' : "disabled"}>${todo.length ? "Nächste Nachricht: " + esc(todo[0].name || todo[0].user) + " (" + eur(sum(todo[0])) + ") – " + todo.length + " offen" : "Alle Nachrichten geöffnet"}</button>
+        <button class="primary" style="margin-top:0" onclick="sendGroup()">An Gruppe / Chat senden (eine Nachricht für alle)</button>
+        <div class="mut" style="margin:6px 0 12px">WhatsApp öffnet sich, dort wählst du die Gruppe. In der Nachricht stehen alle Namen mit Beträgen. <u onclick="copyGroup()" style="cursor:pointer">Text kopieren</u></div>
+        <div class="mut" style="margin-bottom:6px">Oder einzeln:</div>
+        <button ${todo.length ? 'onclick="sendNext()"' : "disabled"}>${todo.length ? "Nächste Nachricht: " + esc(todo[0].name || todo[0].user) + " (" + eur(sum(todo[0])) + ") – " + todo.length + " offen" : "Alle Nachrichten geöffnet"}</button>
         <div class="mut" style="margin:6px 0">Pro Tipp öffnet sich WhatsApp für eine Person. Dort nur noch auf Senden tippen, zurück zur App und erneut tippen.</div>
         ${pushed.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${eur(sum(e))}${window._sent[e.user] ? " · geöffnet ✔" : ""}</small></span><span>${waBtn(byId(e.user), dayMsg(e, d, m))}</span></div>`).join("")}
         ${nophone.length ? `<div class="mut">Ohne Handynummer: ${nophone.map(e => esc(e.name || e.user)).join(", ")}</div>` : ""}</div>`;
@@ -974,6 +1013,28 @@ function exportBalances() {
 }
 
 // ----- TAB: ADMIN -----
+async function resetAll() {
+  const days = $("#rs-days").checked, inv = $("#rs-inv").checked, bal = $("#rs-bal").checked;
+  if (!days && !inv && !bal) return alert("Nichts ausgewählt.");
+  const what = [days && "alle Buchungen und Tagesabschlüsse", inv && "alle Rechnungen", bal && "alle Guthaben (auf 0,00 €)"].filter(Boolean).join(", ");
+  if (!confirm("Wirklich löschen: " + what + "?\nDas kann nicht rückgängig gemacht werden.")) return;
+  if ((prompt("Zur Bestätigung RESET eingeben:") || "").trim().toUpperCase() !== "RESET") return alert("Abgebrochen.");
+  try {
+    if (days) {
+      const res = await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/days`);
+      for (const f of (res || []).filter(x => x.name.endsWith(".json"))) {
+        await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/days/${f.name}`, { method: "DELETE", body: { message: "Reset: " + f.name + " gelöscht", sha: f.sha } });
+      }
+      historyCache.length = 0;
+    }
+    if (inv) await updateJson("invoices.json", () => [], "Reset: Rechnungen gelöscht");
+    if (bal) await updateJson("users.json", users => { users.forEach(u => { u.balance = 0; }); return users; }, "Reset: Guthaben auf 0");
+    await loadData();
+    alert("Zurückgesetzt.");
+    render();
+  } catch (e) { alert("Reset fehlgeschlagen: " + e.message); }
+}
+
 async function renderAdmin() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Admin</h2>${loading("Lade …")}`;
@@ -1004,6 +1065,14 @@ async function renderAdmin() {
       <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
+    </div>
+    <div class="card">
+      <h3>Zurücksetzen</h3>
+      <div class="mut" style="margin:-6px 0 8px">Löscht endgültig. Wähle, was zurückgesetzt werden soll.</div>
+      <label class="chk"><input type="checkbox" id="rs-days" checked> Alle Buchungen &amp; Tagesabschlüsse</label>
+      <label class="chk"><input type="checkbox" id="rs-inv" checked> Alle Rechnungen</label>
+      <label class="chk"><input type="checkbox" id="rs-bal" checked> Alle Guthaben auf 0,00 €</label>
+      <button class="bad" onclick="resetAll()">Alles zurücksetzen</button>
     </div>
     <div class="card">
       <h3>Artikel &amp; Preise</h3>
