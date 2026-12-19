@@ -209,3 +209,20 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .crow.off input{opacity:.45}
 .crow button.x.eye{background:var(--card2);color:#fff;font-size:18px}
 .two2 .crow button.x{width:40px;flex:0 0 40px}
+.opt.hid{opacity:.4;box-shadow:none;background:var(--card2)}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:0 8px}
+.three>.crow{min-width:0;gap:4px}
+.three .crow input.pr{flex:1 1 0;min-width:0;width:0;padding:12px 6px}
+.three .crow button.x{width:36px;flex:0 0 36px;padding:10px 0}
+.crow button.x{display:flex;align-items:center;justify-content:center}
+.crow button.x svg{margin:0}
+.crow button.x.eye{color:#fff}
+.hrow{display:grid;grid-template-columns:92px 1fr auto;gap:10px;align-items:start;padding:9px 0;border-top:1px solid var(--line)}
+.hrow.own{grid-template-columns:1fr auto}
+.hrow .hn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .hi{color:#d6d8de;line-height:1.35}
+.row button.sm{width:auto;margin-left:10px;padding:6px 12px;font-size:13px;border-radius:12px;flex:none}
+.crow .eu{display:none}
+.crow button.x{width:40px;flex:0 0 40px;padding:10px 0}
+.crow input.pr{flex:0 0 80px}
+.crow button.x svg{display:block}

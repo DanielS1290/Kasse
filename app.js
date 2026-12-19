@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-18";
+const VERSION = "26.12.19-19";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -155,6 +155,12 @@ async function establishSession(token, nameInput, pin) {
   await loadData();
 }
 
+const MDI = {
+  eye: "M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z",
+  eyeOff: "M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z",
+  close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+};
+const mdi = (d, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" style="display:inline-block;vertical-align:middle"><path d="${d}"/></svg>`;
 const ROLE_LABEL = { user: "Benutzer", kassenwart: "Kassierer", admin: "Admin" };
 const storedToken = () => { try { return localStorage.getItem("kasse_token") || ""; } catch (e) { return ""; } };
 const lastName = () => { try { return localStorage.getItem("kasse_lastname") || ""; } catch (e) { return ""; } };
@@ -210,29 +216,36 @@ async function addItems(items, label) {
       if (ex) ex.qty += it.qty;
       else e.items.push({ ...it });
     }
-    e.log = e.log || [];
-    e.log.push({ id: Date.now(), label, items: items.map(i => ({ article: i.article, qty: i.qty, price: i.price })) });
     return day;
   }, label + " – " + session.name);
   await loadData();
   render();
 }
 
-async function cancelBooking(id) {
-  if (!confirm("Diese Buchung stornieren?")) return;
+async function removeOne(article, price) {
+  const key = String(article);
+  const it = (todayFile.entries || []).flatMap(e => e.items).find(i => i.article === key && i.price === price);
+  if (!confirm("1× " + (it ? it.name : key) + " stornieren?")) return;
   await updateJson(dayPath(), day => {
     const e = (day.entries || []).find(x => x.user === session.github && x.status === "open");
-    const b = e && (e.log || []).find(l => l.id === id);
-    if (!b) throw new Error("Buchung nicht mehr vorhanden.");
-    for (const it of b.items) {
-      const ex = e.items.find(i => i.article === it.article && (it.price === undefined || i.price === it.price));
-      if (ex) ex.qty -= it.qty;
-    }
+    const ex = e && e.items.find(i => i.article === key && i.price === price);
+    if (!ex) throw new Error("Artikel nicht mehr vorhanden (schon gepusht?).");
+    ex.qty -= 1;
     e.items = e.items.filter(i => i.qty > 0);
-    e.log = e.log.filter(l => l.id !== id);
     if (!e.items.length) day.entries = day.entries.filter(x => x !== e);
     return day;
-  }, "Storno – " + session.name);
+  }, "Storno 1 Artikel – " + session.name);
+  await loadData();
+  render();
+}
+async function cancelAll() {
+  if (!confirm("Alle heutigen Buchungen stornieren?")) return;
+  await updateJson(dayPath(), day => {
+    const before = (day.entries || []).length;
+    day.entries = (day.entries || []).filter(x => !(x.user === session.github && x.status === "open"));
+    if (day.entries.length === before) throw new Error("Nichts zu stornieren (schon gepusht?).");
+    return day;
+  }, "Storno alles – " + session.name);
   await loadData();
   render();
 }
@@ -248,9 +261,9 @@ function cartItems() {
   for (const [key, qty] of Object.entries(cart)) {
     if (!(qty > 0)) continue;
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
-    if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
-    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
-    else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
+    if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r && !r.hidden) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
+    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
+    else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a && !a.hidden) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
     else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
   }
   return items;
@@ -702,8 +715,9 @@ function renderEintragen() {
   const add = cartTotal();
   const done = new Set();   // heute schon gebuchte Einfachwahl-Artikel
   for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) done.add(i.article);
-  const tile = (key, title, price) => {
+  const tile = (key, title, price, hid) => {
     const n = cart[key] || 0;
+    if (hid) return `<button class="opt hid" disabled><b>${title}</b><small>${price}</small></button>`;
     if (key.startsWith("m:")) {
       if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
       return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
@@ -711,18 +725,18 @@ function renderEintragen() {
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
   const grp = (gid, label, all, prefix) => {
-    const list = all.filter(a => !a.hidden);
+    const list = all;
     if (!list.length) return "";
     const n = Object.entries(cart).filter(([k]) => k.startsWith(prefix + ":")).reduce((a, [, q]) => a + q, 0);
-    return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price))).join("")}</div></details>`;
+    return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div></details>`;
   };
   document.querySelector("#main").innerHTML = `
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
-      <div class="grid3">${config.rolls.filter(r => !r.hidden).map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
+      <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3">${config.meals.filter(x => !x.hidden).map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
+    <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
     ${grp("snacks", "Snacks", config.snacks, "s")}
     ${grp("drinks", "Getränke", config.drinks, "d")}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
@@ -846,9 +860,8 @@ async function renderKonto() {
 
   const entriesHtml = my.length ? my.map(e => `
     <div class="card">
-      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b></div>
-      ${itemRows(e)}
-      ${e.status === "open" && (e.log || []).length ? `<div class="mut" style="margin:14px 0 2px">Buchungen</div>${e.log.map(l => `<div class="row"><span class="l">${esc(l.label)}</span><button class="sm bad" onclick="cancelBooking(${l.id})">Stornieren</button></div>`).join("")}` : ""}
+      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad" onclick="cancelAll()">Alles stornieren</button>` : ""}</div>
+      ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
     </div>`).join("") : `<div class="card mut">Heute noch nichts eingetragen.</div>`;
 
   document.querySelector("#main").innerHTML = `
@@ -892,7 +905,7 @@ async function renderHistorie() {
     const [y, m, d] = day.date.split("-");
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(list.reduce((s, e) => s + sum(e), 0))}</b></div>
-      ${list.map(e => `<div class="row"><span class="l">${session.role === "user" ? "" : `<b>${esc(e.name || e.user)}</b> · `}${itemsText(e) || "–"}</span>${chip(e.status)}</div>`).join("")}
+      ${list.map(e => `<div class="hrow ${session.role === "user" ? "own" : ""}">${session.role === "user" ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span>${chip(e.status)}</div>`).join("")}
     </div>`;
   }
   main.innerHTML = html + (any ? "" : `<div class="card mut">Keine Einträge vorhanden.</div>`);
@@ -965,11 +978,11 @@ function cfgInit() {
 }
 function cfgHtml() {
   const rows = (kind, label) => `<div class="mut" style="margin:14px 0 6px"><b>${label}</b></div>` +
-    cfgDraft[kind].map((x, i) => `<div class="crow ${x.hidden ? "off" : ""}"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x eye" title="${x.hidden ? "ausgeblendet – antippen zum Einblenden" : "sichtbar – antippen zum Ausblenden"}" onclick="cfgToggle('${kind}',${i})">${x.hidden ? "🙈" : "👁"}</button><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
+    cfgDraft[kind].map((x, i) => `<div class="crow ${x.hidden ? "off" : ""}"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x eye" title="${x.hidden ? "ausgeblendet – antippen zum Einblenden" : "sichtbar – antippen zum Ausblenden"}" onclick="cfgToggle('${kind}',${i})">${mdi(x.hidden ? MDI.eyeOff : MDI.eye)}</button><button class="x" onclick="cfgDel('${kind}',${i})">${mdi(MDI.close)}</button></div>`).join("") +
     `<button onclick="cfgAdd('${kind}')">+ hinzufügen</button>`;
-  return `<div class="mut" style="margin:4px 0 0">👁 sichtbar · 🙈 ausgeblendet (z. B. wenn nicht verfügbar, bleibt gespeichert)</div>` + rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
-    `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div><div class="two2">` +
-    cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('extras',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('extras',${i})">✕</button></div>`).join("") + `</div>` +
+  return `<div class="mut" style="margin:4px 0 0;line-height:1.6">${mdi(MDI.eye, 16)} sichtbar · ${mdi(MDI.eyeOff, 16)} ausgeblendet: grau und nicht buchbar (z. B. wenn nicht verfügbar)</div>` + rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
+    `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div><div class="three">` +
+    cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('extras',${i},'price',this.value)"><button class="x" onclick="cfgDel('extras',${i})">${mdi(MDI.close, 18)}</button></div>`).join("") + `</div>` +
     `<button onclick="cfgAdd('extras')">+ hinzufügen</button>
      <button class="primary" onclick="cfgSave()">Speichern</button>`;
 }
@@ -1048,7 +1061,7 @@ async function renderKasse() {
     <div class="card" style="margin-top:18px"><h3>Einträge heute</h3>
       ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
     </div>
-    <div class="card"><h3>Rechnung stellen</h3>
+    <details class="card ud"><summary><span class="un">Rechnung stellen</span></summary>
       <div class="mut" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
       <label for="inv-user">Benutzer</label>
       <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
@@ -1057,7 +1070,7 @@ async function renderKasse() {
       <label for="inv-txt">Text</label>
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
-    </div>
+    </details>
     <div class="card"><h3>Rechnungen</h3>
       ${invoices.slice(0, 15).map(i => `<div class="row"><span class="l"><b>${esc(i.name)}</b><small>${esc(i.text)}</small>${i.status === "pending" ? waBtn(byId(i.user), `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("") || `<div class="mut">Keine Rechnungen</div>`}
     </div>
