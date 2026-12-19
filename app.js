@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-8";
+const VERSION = "26.12.19-10";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -677,23 +677,28 @@ function renderEintragen() {
       if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
       return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
     }
-    return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span><u class="minus" onclick="event.stopPropagation();cartSub('${key}')">−</u>` : ""}</button>`;
+    return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
+  const labelOf = key => {
+    const [k, id] = [key.slice(0, 1), key.slice(2)];
+    if (k === "r") return (config.rolls.find(x => x.id === id) || {}).name || id;
+    if (k === "m") return (config.meals.find(x => x.id === id) || {}).name || id;
+    return eur(parseFloat(id));
+  };
+  const chips = Object.entries(cart).filter(([, n]) => n > 0)
+    .map(([key, n]) => `<button class="cc" onclick="cartSub('${key}')">${n}× ${esc(labelOf(key))} <u>−</u></button>`).join("");
   document.querySelector("#main").innerHTML = `
-    <div class="daybar">
-      <div><small>Dienst am</small><b>${d}.${m}.</b></div>
-      <div class="r"><small>Betrag offen</small><b>${eur(booked)}</b>${add ? `<span class="plus">+ ${eur(add)} = ${eur(booked + add)}</span>` : ""}</div>
-    </div>
+    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
-      <h3>Frühstück <span class="egg">(+ Frühstücksei)</span></h3>
+      <h3>Frühstück <span class="egg">(+ Ei)</span></h3>
       <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
-      <div class="grid3" style="margin-top:10px">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div>
-      <div class="grid4" style="margin-top:10px">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div>
     </div>
+    <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
+    <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
+    ${chips ? `<div class="chips">${chips}<button class="cc clr" onclick="cartClear()">alles leeren</button></div>` : ""}
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
-      ${Object.keys(cart).length ? `<button class="clr" onclick="cartClear()">Auswahl leeren</button>` : ""}
     </div>`;
 }
 
@@ -730,7 +735,7 @@ function renderBroetchen() {
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
     <div class="ov">
-      <div class="box"><div class="l">${names.map(n => `<div>${esc(n)} <b>${rolls[n] || 0}</b></div>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
+      <div class="box"><div class="rl">${names.map(n => `<span>${esc(n)} Brötchen</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">

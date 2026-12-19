@@ -143,3 +143,30 @@ main.in-r{animation:inr .2s ease-out}main.in-l{animation:inl .2s ease-out}
 .egg{font-size:12px;font-weight:500;color:var(--mut)}
 .opt.done{background:var(--card);color:#6b6d75;opacity:1;box-shadow:none}
 .opt.done small{color:#6b6d75}
+
+/* Runde 9 */
+#app{display:flex;flex-direction:column;min-height:calc(100dvh - 84px - env(safe-area-inset-bottom,0px))}
+#app>main{flex:1;width:100%}
+#app>.ver{margin-top:auto;padding-top:18px}
+.opt{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80px;padding:12px 6px;text-align:center}
+.grid4 .opt{padding:12px 2px;min-height:64px}
+.opt .badge{top:6px;right:6px}
+.daybar{font-size:17px;font-weight:700;align-items:center}
+.daybar .amt{font-size:17px;font-weight:700}
+.daybar em{font-style:normal;color:var(--green)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+button.cc{width:auto;margin:0;padding:7px 12px;font-size:13px;border-radius:14px;background:var(--card2)}
+button.cc u{text-decoration:none;color:var(--red);font-weight:800;margin-left:4px}
+button.cc.clr{background:transparent;color:var(--mut)}
+.ov .box{align-items:center}
+.ov .box:last-child{justify-content:center}
+.ov .box:last-child .n{text-align:center}
+.ov .rl{display:grid;grid-template-columns:auto auto;gap:3px 14px;font-size:14px;align-items:center}
+.ov .rl b{text-align:right;font-weight:700}
+.ov .n{text-align:center}
+.ov-t th+th,.ov-t td+td{border-left:1px solid var(--line)}
+.daybar{font-size:16px;gap:8px}.daybar span{white-space:nowrap}.daybar .amt{font-size:16px}
+.opt .badge{top:-7px;right:-7px;min-width:22px;height:22px;line-height:22px;box-shadow:0 0 0 2px var(--card)}
+.chips{margin:0 0 10px}
+.ov .rl{font-size:13px;gap:3px 10px}.ov .rl span{white-space:nowrap}
+.ov .box{padding:14px 12px}
