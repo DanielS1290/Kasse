@@ -171,3 +171,9 @@ button.cc.clr{background:transparent;color:var(--mut)}
 .ov .rl{font-size:13px;gap:3px 10px}.ov .rl span{white-space:nowrap}
 .ov .box{padding:14px 12px}
 .opt{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.ov .box{min-height:140px}
+.ov-t{font-size:12px}.ov-t th{font-size:11px;padding-left:2px;padding-right:2px}.ov-t td.c{font-size:12px;padding-left:2px;padding-right:2px}
+.ov-t th.nm,.ov-t td.nm{width:25%}
+.ov-t td.bt{white-space:nowrap;font-weight:600}
+.ov-t th .v{display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;font-size:12px;padding:2px 0}
+.ov-t th.c{vertical-align:bottom;text-align:center}

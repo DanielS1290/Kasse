@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-11";
+const VERSION = "26.12.19-12";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -254,11 +254,11 @@ function cartAdd(key) {
 }
 function cartSub(key) { if (cart[key] > 1) cart[key]--; else delete cart[key]; renderEintragen(); }
 function cartClear() { cart = {}; renderEintragen(); }
-// Kurz tippen = +1, lang drücken (0,5 s) = −1
+// Kurz tippen = +1, lang drücken (0,5 s) = Zähler auf 0
 let pressT = null, pressLong = false;
 function pressStart(key) {
   pressLong = false; clearTimeout(pressT);
-  pressT = setTimeout(() => { pressT = null; pressLong = true; if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {} cartSub(key); }, 500);
+  pressT = setTimeout(() => { pressT = null; pressLong = true; if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {} delete cart[key]; renderEintragen(); }, 500);
 }
 function pressEnd(key) {
   if (pressT) { clearTimeout(pressT); pressT = null; if (!pressLong) cartAdd(key); }
@@ -704,7 +704,7 @@ function renderEintragen() {
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
-    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = −1${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
+    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = auf 0${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
     </div>`;
@@ -714,10 +714,10 @@ function renderEintragen() {
 function dayOverview() {
   const rolls = {};
   const people = [];
-  let mittag = 0, brot = 0;
+  let mittag = 0, abend = 0, brot = 0;
   for (const e of (todayFile.entries || [])) {
     if (e.status === "declined") continue;
-    const p = { name: e.name || e.user, rolls: [], mittag: 0 };
+    const p = { name: e.name || e.user, rolls: [], mittag: 0, abend: 0, total: sum(e) };
     for (const i of e.items) {
       if (i.countOnly) {
         const n = i.name || i.article;
@@ -727,12 +727,15 @@ function dayOverview() {
       } else if (i.article === "mittagessen" || /mittag/i.test(i.name || "")) {
         p.mittag += i.qty;
         mittag += i.qty;
+      } else if (i.article === "abendessen" || /abend/i.test(i.name || "")) {
+        p.abend += i.qty;
+        abend += i.qty;
       }
     }
     people.push(p);
   }
   people.sort((a, b) => a.name.localeCompare(b.name, "de"));
-  return { rolls, people, mittag, brot };
+  return { rolls, people, mittag, abend, brot };
 }
 
 function renderBroetchen() {
@@ -747,8 +750,8 @@ function renderBroetchen() {
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
-      <tr><th class="nm"></th>${names.map(n => `<th class="c">${esc(n)}</th>`).join("")}<th class="c mt">Mittag</th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 2}" class="mut">Noch keine Einträge</td></tr>`}
+      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(n)}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th><th class="c bt"><span class="v">Betrag</span></th></tr>
+      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td><td class="c bt">+${p.total.toFixed(2).replace(".", ",")}</td></tr>`).join("") || `<tr><td colspan="${names.length + 4}" class="mut">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
