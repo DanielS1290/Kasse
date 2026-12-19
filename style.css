@@ -226,3 +226,9 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .crow button.x{width:40px;flex:0 0 40px;padding:10px 0}
 .crow input.pr{flex:0 0 80px}
 .crow button.x svg{display:block}
+.crow>*,.three .crow>*{margin-top:0;margin-bottom:0}
+.crow{align-items:center}
+.pending .row.sum{border-top:0;border-bottom:0}
+.pending .row:has(+ .row.sum){border-bottom-color:#fff}
+.kpis.three-k{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kpis.three-k .kpi b{font-size:17px}

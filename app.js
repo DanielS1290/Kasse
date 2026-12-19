@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-19";
+const VERSION = "26.12.19-20";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -368,6 +368,7 @@ async function respond(ok) {
 
   await loadData();
   render();
+  if (ok) showNotice("Betrag wird beglichen", `<b>${eur(total)}</b> werden von deinem Guthaben abgebucht.<br>Neues Guthaben: <b>${eur(session.user.balance)}</b>`);
 }
 
 function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
@@ -440,6 +441,7 @@ async function respondInvoice(id, ok) {
   }
   await loadData();
   render();
+  if (ok) showNotice("Betrag wird beglichen", `<b>${eur(amount)}</b> werden von deinem Guthaben abgebucht.<br>Neues Guthaben: <b>${eur(session.user.balance)}</b>`);
 }
 
 // ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
@@ -584,8 +586,11 @@ async function loadAllDays(limit = 90) {
 // ===== RENDER =====
 const lowLimit = () => (config && config.lowBalance) ?? 10;
 const balClass = b => (b ?? 0) < 0 ? "neg" : (b ?? 0) < lowLimit() ? "warn" : "pos";
-const lowNotice = () => (session.user.balance ?? 0) < lowLimit()
-  ? `<div class="card warnbox"><b>Du bist pleite ${eur(session.user.balance)}</b><div class="mut">Bitte beim Kassierer aufladen.</div></div>` : "";
+const lowNotice = () => {
+  const b = session.user.balance ?? 0;
+  if (b >= lowLimit()) return "";
+  return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite" : "Du bist fast pleite"} ${eur(b)}</b><div class="mut">Bitte beim Kassierer aufladen.</div></div>`;
+};
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
   fire: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2M14.5 17.5C14.22 17.74 13.76 18 13.4 18.1C12.28 18.5 11.16 17.94 10.5 17.28C11.69 17 12.4 16.12 12.61 15.23C12.78 14.43 12.46 13.77 12.33 13C12.21 12.26 12.23 11.63 12.5 10.94C12.69 11.32 12.89 11.7 13.13 12C13.9 13 15.11 13.44 15.37 14.8C15.41 14.94 15.43 15.08 15.43 15.23C15.46 16.05 15.1 16.95 14.5 17.5H14.5Z",
@@ -665,6 +670,7 @@ function render() {
   if (!session) return renderLogin();
   if (session.mustChangePin) return renderChangePin();
   removePopup();
+  stopLive();
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -814,7 +820,7 @@ const pendingDayCard = pending => pending ? `
       <h3>Tagesabschluss bestätigen</h3>
       <div class="mut" style="margin:-6px 0 8px">gepusht von ${esc(pending.pushedBy)}</div>
       ${itemRows(pending)}
-      <div class="row"><b>Summe</b><b>${eur(sum(pending))}</b></div>
+      <div class="row sum"><b>Summe</b><b>${eur(sum(pending))}</b></div>
       <button class="ok" onclick="respond(true)">✔ Zustimmen &amp; bezahlen</button>
       <button class="bad" onclick="respond(false)">✘ Ablehnen</button>
     </div>` : "";
@@ -828,6 +834,13 @@ const invoiceCard = i => `
     </div>`;
 
 // Pop-up auf der Startseite: offene Zahlungen (Tagesabschluss / Rechnungen)
+function showNotice(title, text) {
+  const old = document.querySelector("#notice"); if (old) old.remove();
+  const div = document.createElement("div");
+  div.id = "notice"; div.className = "modal"; div.style.zIndex = 60;
+  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0">${title}</h2><div style="font-size:16px;line-height:1.5">${text}</div><button class="primary" onclick="document.querySelector('#notice').remove()">OK</button></div></div>`;
+  document.body.appendChild(div);
+}
 let popupLater = false;
 function removePopup() { const p = document.querySelector("#popup"); if (p) p.remove(); }
 function closePopup() { popupLater = true; removePopup(); }
@@ -980,7 +993,7 @@ function cfgHtml() {
   const rows = (kind, label) => `<div class="mut" style="margin:14px 0 6px"><b>${label}</b></div>` +
     cfgDraft[kind].map((x, i) => `<div class="crow ${x.hidden ? "off" : ""}"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x eye" title="${x.hidden ? "ausgeblendet – antippen zum Einblenden" : "sichtbar – antippen zum Ausblenden"}" onclick="cfgToggle('${kind}',${i})">${mdi(x.hidden ? MDI.eyeOff : MDI.eye)}</button><button class="x" onclick="cfgDel('${kind}',${i})">${mdi(MDI.close)}</button></div>`).join("") +
     `<button onclick="cfgAdd('${kind}')">+ hinzufügen</button>`;
-  return `<div class="mut" style="margin:4px 0 0;line-height:1.6">${mdi(MDI.eye, 16)} sichtbar · ${mdi(MDI.eyeOff, 16)} ausgeblendet: grau und nicht buchbar (z. B. wenn nicht verfügbar)</div>` + rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
+  return rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
     `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div><div class="three">` +
     cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('extras',${i},'price',this.value)"><button class="x" onclick="cfgDel('extras',${i})">${mdi(MDI.close, 18)}</button></div>`).join("") + `</div>` +
     `<button onclick="cfgAdd('extras')">+ hinzufügen</button>
@@ -1025,6 +1038,46 @@ async function cfgSave() {
   } catch (e) { alert("Speichern fehlgeschlagen: " + e.message); }
 }
 
+// ----- LIVE-STATUS (Kassierer): wer hat bezahlt? Aktualisiert sich selbst alle 15 s -----
+let liveTimer = null;
+const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } };
+function liveHtml(entries, invs) {
+  const rows = [
+    ...entries.filter(e => e.status !== "open" || true).map(e => ({ name: e.name || e.user, text: "", amount: sum(e), status: e.status })),
+    ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status }))
+  ];
+  if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
+  const paid = rows.filter(r => r.status === "approved").reduce((a, r) => a + r.amount, 0);
+  const wait = rows.filter(r => r.status === "pushed" || r.status === "pending").reduce((a, r) => a + r.amount, 0);
+  const open = rows.filter(r => r.status === "open").reduce((a, r) => a + r.amount, 0);
+  const order = { pushed: 0, pending: 0, open: 1, declined: 2, approved: 3 };
+  rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name, "de"));
+  return `<div class="kpis three-k" style="margin:0 0 6px">
+      <div class="kpi"><b class="pos">${eur(paid)}</b><span>bezahlt</span></div>
+      <div class="kpi"><b class="warn">${eur(wait)}</b><span>wartet</span></div>
+      <div class="kpi"><b>${eur(open)}</b><span>noch offen</span></div></div>` +
+    rows.map(r => `<div class="row"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}</span><b>${eur(r.amount)}</b>${chip(r.status)}</div>`).join("") +
+    `<div class="mut" style="margin-top:8px;font-size:12px">Stand ${new Date().toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
+}
+async function refreshLive() {
+  const box = document.querySelector("#live-box");
+  if (!box || !session) return;
+  try {
+    const t = await readJson(dayPath());
+    const today = dayStr();
+    const entries = (t && t.data && t.data.entries) || [];
+    todayFile = { date: today, entries };
+    const invs = (await loadInvoices()).filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === today);
+    const b2 = document.querySelector("#live-box");
+    if (b2) b2.innerHTML = liveHtml(entries, invs);
+  } catch (e) { /* nächster Versuch beim nächsten Takt */ }
+}
+function startLive() {
+  stopLive();
+  liveTimer = setInterval(() => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); }, 15000);
+  document.onvisibilitychange = () => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); };
+}
+
 async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kassierer</h2>${loading("Lade …")}`;
@@ -1039,6 +1092,7 @@ async function renderKasse() {
 
   main.innerHTML = `
     <h2>Kassierer</h2>
+    <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
@@ -1092,6 +1146,7 @@ async function renderKasse() {
     </details>`).join("")}
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
+  startLive();
 }
 
 function exportBalances() {
