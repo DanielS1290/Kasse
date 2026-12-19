@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-14";
+const VERSION = "26.12.19-15";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -151,6 +151,7 @@ async function establishSession(token, nameInput, pin) {
   await loadData();
 }
 
+const ROLE_LABEL = { user: "Benutzer", kassenwart: "Kassierer", admin: "Admin" };
 const storedToken = () => { try { return localStorage.getItem("kasse_token") || ""; } catch (e) { return ""; } };
 const lastName = () => { try { return localStorage.getItem("kasse_lastname") || ""; } catch (e) { return ""; } };
 
@@ -1013,6 +1014,23 @@ function exportBalances() {
 }
 
 // ----- TAB: ADMIN -----
+let qrTimer = null;
+function toggleQr() {
+  const box = document.querySelector("#qr-box"), btn = document.querySelector("#qr-btn");
+  if (!box) return;
+  clearTimeout(qrTimer);
+  if (box.innerHTML) { box.innerHTML = ""; btn.textContent = "Token als QR-Code anzeigen"; return; }
+  try {
+    const qr = qrcode(0, "M");
+    qr.addData(appUrl() + "#t=" + session.token);
+    qr.make();
+    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Wird nach 60 Sekunden ausgeblendet.</div>`;
+    const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
+    btn.textContent = "QR-Code ausblenden";
+    qrTimer = setTimeout(() => { box.innerHTML = ""; btn.textContent = "Token als QR-Code anzeigen"; }, 60000);
+  } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
+}
+
 async function resetAll() {
   const days = $("#rs-days").checked, inv = $("#rs-inv").checked, bal = $("#rs-bal").checked;
   if (!days && !inv && !bal) return alert("Nichts ausgewählt.");
@@ -1045,26 +1063,32 @@ async function renderAdmin() {
   main.innerHTML = `
     <h2>Admin</h2>
     <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, der <b>Start-PIN 0000</b> (beim ersten Login ändern sie sie) und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Eine vergessene PIN kannst du hier auf 0000 zurücksetzen. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
-    ${users.map((u, i) => `<div class="card">
-      <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Guthaben ${eur(u.balance)}</small></span></div>
-      <label for="name-${i}">Name (Login-Name)</label>
-      <input id="name-${i}" value="${esc(u.name)}">
-      <label for="role-${i}">Rolle</label>
-      <select id="role-${i}">
-        ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
-      </select>
+    ${users.map((u, i) => `<details class="card ud">
+      <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
+      <div class="two">
+        <div><label for="name-${i}">Name (Login-Name)</label><input id="name-${i}" value="${esc(u.name)}"></div>
+        <div><label for="role-${i}">Rolle</label><select id="role-${i}">
+          ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${ROLE_LABEL[r]}</option>`).join("")}
+        </select></div>
+      </div>
       <button class="primary" onclick="saveUser(${i})">Speichern</button>
       <div class="mut" style="margin-top:14px">${u.pin ? "PIN: eigene PIN gesetzt ✔" : "PIN: Start-PIN 0000 – wird beim ersten Login geändert"}</div>
       ${u.pin ? `<button onclick="resetPin(${i})">PIN auf 0000 zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
-    </div>`).join("")}
+    </details>`).join("")}
     <div class="card">
       <h3>Neuer Benutzer</h3>
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
-      <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
+      <select id="nu-role"><option value="user">Benutzer</option><option value="kassenwart">Kassierer</option><option value="admin">Admin</option></select>
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
+    </div>
+    <div class="card">
+      <h3>Zugang für Kollegen (QR-Code)</h3>
+      <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
+      <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
+      <div id="qr-box" style="text-align:center"></div>
     </div>
     <div class="card">
       <h3>Zurücksetzen</h3>
@@ -1107,6 +1131,14 @@ document.addEventListener("touchend", e => {
 
 // ===== BOOT =====
 async function boot() {
+  // Token aus QR-Code-Link (…/#t=TOKEN) übernehmen und aus der Adresszeile entfernen
+  try {
+    const m = /[#&]t=([A-Za-z0-9_\-]+)/.exec(location.hash || "");
+    if (m) {
+      localStorage.setItem("kasse_token", m[1]);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  } catch (e) {}
   const t = storedToken();
   let n = "", p = "";
   try { n = localStorage.getItem("kasse_user") || ""; p = localStorage.getItem("kasse_pin") || ""; } catch (e) {}
