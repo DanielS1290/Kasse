@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-1";
+const VERSION = "26.12.19-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -107,18 +107,50 @@ async function loadData() {
 }
 
 // ===== LOGIN / LOGOUT =====
-// Login: Name (vom Admin angelegt) + gemeinsames Zugangs-Token (Contents-Recht auf Kasse_data).
-// Die Benutzer brauchen kein eigenes GitHub-Konto. Token und Name bleiben auf dem Gerät gespeichert (angemeldet bleiben).
-async function establishSession(token, nameInput) {
+// Login: Name (vom Admin angelegt) + 4-stellige PIN + gemeinsames Zugangs-Token (Contents-Recht auf Kasse_data).
+// Die Benutzer brauchen kein eigenes GitHub-Konto. Die PIN steht nur als PBKDF2-Hash in users.json.
+// Token, Name und PIN bleiben auf dem Gerät gespeichert (angemeldet bleiben).
+const PIN_RE = /^\d{4}$/;
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+async function hashPin(pin, salt, id) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: enc.encode(id + ":" + salt), iterations: 250000, hash: "SHA-256" }, key, 256);
+  return hex(bits);
+}
+async function makePin(pin, id) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return { salt, hash: await hashPin(pin, salt, id) };
+}
+
+async function establishSession(token, nameInput, pin) {
   session = { token };
   const usersFile = await readJson("users.json");
   if (!usersFile) throw new Error("users.json nicht lesbar – Token oder Zugriff auf Kasse_data prüfen.");
   const users = usersFile.data || [];
+  if (!PIN_RE.test(pin || "")) throw new Error("Die PIN muss aus genau 4 Ziffern bestehen.");
   const wanted = (nameInput || "").trim().toLowerCase();
   const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
-  if (!u) throw new Error("Name nicht gefunden. Bitte den Namen eingeben, den der Admin für dich angelegt hat.");
+  if (!u) throw new Error("Name oder PIN falsch.");
+  if (u.pin) {
+    if (await hashPin(pin, u.pin.salt, u.github) !== u.pin.hash) throw new Error("Name oder PIN falsch.");
+  } else {
+    if (!confirm("Für " + u.name + " ist noch keine PIN gesetzt.\nDie eingegebene PIN jetzt als neue PIN festlegen?")) throw new Error("Abgebrochen.");
+    const p = await makePin(pin, u.github);
+    await updateJson("users.json", list => {
+      const t = list.find(x => x.github === u.github);
+      if (t && !t.pin) t.pin = p;
+      return list;
+    }, "PIN festgelegt: " + u.name);
+    u.pin = p;
+  }
   session = { token, github: u.github, role: u.role, name: u.name, user: u };
-  try { localStorage.setItem("kasse_token", token); localStorage.setItem("kasse_lastname", u.name); localStorage.setItem("kasse_user", u.name); } catch (e) {}
+  try {
+    localStorage.setItem("kasse_token", token);
+    localStorage.setItem("kasse_lastname", u.name);
+    localStorage.setItem("kasse_user", u.name);
+    localStorage.setItem("kasse_pin", pin);
+  } catch (e) {}
   await loadData();
 }
 
@@ -129,10 +161,12 @@ async function login() {
   const stored = storedToken();
   const token = stored || ($("#login-token") ? $("#login-token").value.trim() : "");
   const name = $("#login-name").value.trim();
+  const pin = $("#login-pin").value.trim();
   if (!name) return alert("Bitte Namen eingeben.");
+  if (!pin) return alert("Bitte PIN eingeben.");
   if (!token) return alert("Bitte Token eingeben.");
   try {
-    await establishSession(token, name);
+    await establishSession(token, name, pin);
     render();
   } catch (e) {
     session = null;
@@ -152,7 +186,7 @@ function forgetToken() {
 
 function logout() {
   session = null;
-  try { localStorage.removeItem("kasse_user"); } catch (e) {}
+  try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); } catch (e) {}
   render();
 }
 
@@ -358,17 +392,47 @@ const slug = n => n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").repl
 async function addUser() {
   const name = $("#nu-name").value.trim();
   const role = $("#nu-role").value;
+  const pin = $("#nu-pin").value.trim();
   if (!name) return alert("Name erforderlich.");
+  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
   const existing = window._adminUsers || [];
   if (existing.find(u => u.name.trim().toLowerCase() === name.toLowerCase())) return alert("Name existiert bereits.");
   let id = slug(name), n = 2;
   while (existing.find(u => u.github === id)) id = slug(name) + "-" + n++;
+  const pinObj = await makePin(pin, id);
   await updateJson("users.json", users => {
     users = users || [];
     if (users.find(u => u.name.trim().toLowerCase() === name.toLowerCase() || u.github === id)) throw new Error("Name existiert bereits.");
-    users.push({ github: id, name, role, phone: "", balance: 0 });
+    users.push({ github: id, name, role, phone: "", balance: 0, pin: pinObj });
     return users;
   }, "Neuer Benutzer: " + name);
+  render();
+}
+
+async function setPin(i) {
+  const pin = $("#pin-" + i).value.trim();
+  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
+  const target = (window._adminUsers || [])[i];
+  if (!target) return;
+  const pinObj = await makePin(pin, target.github);
+  await updateJson("users.json", users => {
+    const u = users.find(x => x.github === target.github);
+    if (!u) throw new Error("Benutzer nicht gefunden.");
+    u.pin = pinObj;
+    return users;
+  }, "PIN gesetzt: " + target.name);
+  alert("PIN für " + target.name + " gespeichert.");
+  render();
+}
+
+async function resetPin(i) {
+  const target = (window._adminUsers || [])[i];
+  if (!target || !confirm("PIN von " + target.name + " zurücksetzen? Beim nächsten Login legt der Benutzer eine neue fest.")) return;
+  await updateJson("users.json", users => {
+    const u = users.find(x => x.github === target.github);
+    if (u) delete u.pin;
+    return users;
+  }, "PIN zurückgesetzt: " + target.name);
   render();
 }
 
@@ -483,10 +547,12 @@ function renderLogin() {
       <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
       <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
       <input id="login-name" placeholder="z.B. Max" autocomplete="username" value="${esc(lastName())}">
+      <label for="login-pin">PIN (4 Ziffern)</label>
+      <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
       ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
       <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">`}
       <button class="primary" onclick="login()">Anmelden</button>
-      <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Das Token wird auf diesem Gerät gespeichert. Du bleibst angemeldet, bis du dich abmeldest."}</p>
+      <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Token und Anmeldung bleiben auf diesem Gerät gespeichert, bis du dich abmeldest."}</p>
       <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
@@ -820,7 +886,7 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Die Handynummer tragen sie selbst im Tab „Konto“ ein.</div></div>
+    <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, einer <b>4-stelligen PIN</b> und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
     ${users.map((u, i) => `<div class="card">
       <div class="row" style="padding-top:0"><span class="l"><b>${esc(u.name)}</b><small>Guthaben ${eur(u.balance)}</small></span></div>
       <label for="name-${i}">Name (Login-Name)</label>
@@ -830,6 +896,10 @@ async function renderAdmin() {
         ${["user", "kassenwart", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
       </select>
       <button class="primary" onclick="saveUser(${i})">Speichern</button>
+      <label for="pin-${i}">${u.pin ? "PIN gesetzt ✔ – neue PIN (4 Ziffern)" : "Keine PIN – wird beim ersten Login festgelegt, oder hier setzen"}</label>
+      <div class="eig"><input id="pin-${i}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 Ziffern">
+        <button class="primary" onclick="setPin(${i})">Setzen</button></div>
+      ${u.pin ? `<button onclick="resetPin(${i})">PIN zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </div>`).join("")}
     <div class="card">
@@ -837,6 +907,7 @@ async function renderAdmin() {
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
       <select id="nu-role"><option value="user">user</option><option value="kassenwart">kassenwart</option><option value="admin">admin</option></select>
+      <label for="nu-pin">PIN (4 Ziffern)</label><input id="nu-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
       <button class="primary" onclick="addUser()">Anlegen</button>
     </div>
     <div class="card">
@@ -850,11 +921,11 @@ async function renderAdmin() {
 // ===== BOOT =====
 async function boot() {
   const t = storedToken();
-  let n = "";
-  try { n = localStorage.getItem("kasse_user") || ""; } catch (e) {}
-  if (!t || !n) return render();
+  let n = "", p = "";
+  try { n = localStorage.getItem("kasse_user") || ""; p = localStorage.getItem("kasse_pin") || ""; } catch (e) {}
+  if (!t || !n || !p) return render();
   try {
-    await establishSession(t, n);
+    await establishSession(t, n, p);
     render();
   } catch (e) {
     session = null;
