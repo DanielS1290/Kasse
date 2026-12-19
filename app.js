@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-16";
+const VERSION = "26.12.19-17";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -90,6 +90,8 @@ function defaultConfig() {
       { id: "kaffee", name: "Kaffee", price: 1.00 },
       { id: "abendessen", name: "Abendessen", price: 1.00 }
     ],
+    snacks: [{ id: "duplo", name: "Duplo", price: 1.00 }],
+    drinks: [{ id: "cokezero", name: "Coke Zero", price: 1.00 }],
     extras: [0.30, 0.50, 0.80, 1.00]
   };
 }
@@ -97,6 +99,8 @@ function defaultConfig() {
 async function loadData() {
   const c = await readJson("config.json");
   config = c && c.data && c.data.rolls && c.data.meals ? c.data : defaultConfig();
+  config.snacks = config.snacks || [];
+  config.drinks = config.drinks || [];
   const t = await readJson(dayPath());
   todayFile = t ? t.data : { date: dayStr(), entries: [] };
   const u = await readJson("users.json");
@@ -236,6 +240,7 @@ async function cancelBooking(id) {
 // ----- WARENKORB: erst alles antippen, dann unten buchen -----
 let cart = {};          // key -> Anzahl; r:<id> Brötchen, m:<id> Mahlzeit, x:<betrag> Sonstiges
 let booking = false;
+const openG = { snacks: false, drinks: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
 const rollPrice = r => r.price ?? config.breakfast.price;
 function cartItems() {
@@ -245,6 +250,7 @@ function cartItems() {
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
     if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
     else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
+    else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
     else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
   }
   return items;
@@ -351,6 +357,15 @@ async function respond(ok) {
   render();
 }
 
+function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { el.value = a + ",00"; el.focus(); } }
+async function bookTopUp(github) {
+  const el = document.getElementById("amt-" + github);
+  const amount = parseFloat(String((el && el.value) || "").replace(",", "."));
+  if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
+  const u = (window._users || []).find(x => x.github === github);
+  if (!confirm(eur(amount) + " wirklich auf das Konto von " + (u ? u.name : github) + " aufladen?")) return;
+  await topUp(github, amount);
+}
 async function topUp(github, amount) {
   if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
   await updateJson("users.json", users => {
@@ -695,20 +710,20 @@ function renderEintragen() {
     }
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
-  const labelOf = key => {
-    const [k, id] = [key.slice(0, 1), key.slice(2)];
-    if (k === "r") return (config.rolls.find(x => x.id === id) || {}).name || id;
-    if (k === "m") return (config.meals.find(x => x.id === id) || {}).name || id;
-    return eur(parseFloat(id));
+  const grp = (gid, label, list, prefix) => {
+    if (!list.length) return "";
+    const n = Object.entries(cart).filter(([k]) => k.startsWith(prefix + ":")).reduce((a, [, q]) => a + q, 0);
+    return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price))).join("")}</div></details>`;
   };
   document.querySelector("#main").innerHTML = `
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
-      <h3>Frühstück <span class="egg">(+ Ei)</span></h3>
       <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
+    ${grp("snacks", "Snacks", config.snacks, "s")}
+    ${grp("drinks", "Getränke", config.drinks, "d")}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
     <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = auf 0${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
@@ -841,16 +856,16 @@ async function renderKonto() {
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}
     ${invListHtml}
-    <div class="card" style="margin-top:26px"><h3>Angemeldet als ${esc(session.name)}</h3>
-      <button class="bad" style="margin-top:0" onclick="logout()">Abmelden</button>
-    </div>
-    <div class="card"><h3>Meine PIN</h3>
+    <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Meine Handynummer</h3>
       <div class="mut" style="margin:-6px 0 4px">Für Erinnerungen per WhatsApp vom Kassierer.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567">
       <button class="primary" onclick="saveMyPhone()">Speichern</button>
+    </div>
+    <div class="card"><h3>Angemeldet als ${esc(session.name)}</h3>
+      <button class="bad" style="margin-top:0" onclick="logout()">Abmelden</button>
     </div>`;
 }
 
@@ -926,6 +941,12 @@ async function renderStatistik() {
 }
 
 // ----- TAB: KASSIERER -----
+// Betragsfeld: ab der 3. Ziffer setzt sich das Komma automatisch vor die letzten zwei Ziffern (150 → 1,50)
+function fmtMoney(el) {
+  const d = el.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  el.value = d.length >= 3 ? d.slice(0, -2) + "," + d.slice(-2) : d;
+}
+
 // ----- ARTIKEL & PREISE (für Kassierer/Admin, ohne Code) -----
 let cfgDraft = null;
 const priceTxt = v => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "").replace(".", ",");
@@ -933,16 +954,18 @@ function cfgInit() {
   cfgDraft = {
     rolls: config.rolls.map(r => ({ id: r.id, name: r.name, price: priceTxt(rollPrice(r)) })),
     meals: config.meals.map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
+    snacks: (config.snacks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
+    drinks: (config.drinks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
     extras: extraList().map(v => ({ price: priceTxt(v) }))
   };
 }
 function cfgHtml() {
   const rows = (kind, label) => `<div class="mut" style="margin:14px 0 6px"><b>${label}</b></div>` +
-    cfgDraft[kind].map((x, i) => `<div class="crow"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="decimal" value="${esc(x.price)}" placeholder="0,00" oninput="cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
+    cfgDraft[kind].map((x, i) => `<div class="crow"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
     `<button onclick="cfgAdd('${kind}')">+ hinzufügen</button>`;
-  return rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") +
-    `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div>` +
-    cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="decimal" value="${esc(x.price)}" placeholder="0,00" oninput="cfgSet('extras',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('extras',${i})">✕</button></div>`).join("") +
+  return rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
+    `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div><div class="two2">` +
+    cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('extras',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('extras',${i})">✕</button></div>`).join("") + `</div>` +
     `<button onclick="cfgAdd('extras')">+ hinzufügen</button>
      <button class="primary" onclick="cfgSave()">Speichern</button>`;
 }
@@ -953,8 +976,9 @@ function cfgDel(kind, i) { cfgDraft[kind].splice(i, 1); cfgRefresh(); }
 async function cfgSave() {
   const num = t => { const v = parseFloat(String(t).replace(",", ".")); return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : null; };
   const out = { ...config };
-  for (const kind of ["rolls", "meals"]) {
-    const seen = new Set(), list = [];
+  const seen = new Set();
+  for (const kind of ["rolls", "meals", "snacks", "drinks"]) {
+    const list = [];
     for (const x of cfgDraft[kind]) {
       const name = (x.name || "").trim(), price = num(x.price);
       if (!name) return alert("Bitte bei jedem Artikel einen Namen eingeben.");
@@ -964,7 +988,7 @@ async function cfgSave() {
       seen.add(id);
       list.push({ id, name, price });
     }
-    if (!list.length) return alert("Es muss mindestens ein Eintrag vorhanden sein (" + (kind === "rolls" ? "Brötchen" : "Mahlzeiten") + ").");
+    if (!list.length && (kind === "rolls" || kind === "meals")) return alert("Es muss mindestens ein Eintrag vorhanden sein (" + (kind === "rolls" ? "Brötchen" : "Mahlzeiten") + ").");
     out[kind] = list;
   }
   const ex = [];
@@ -1024,7 +1048,7 @@ async function renderKasse() {
       <label for="inv-user">Benutzer</label>
       <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
       <label for="inv-amt">Betrag in €</label>
-      <input id="inv-amt" type="text" inputmode="decimal" placeholder="z.B. 2,50">
+      <input id="inv-amt" type="text" inputmode="numeric" placeholder="z.B. 250 = 2,50" oninput="fmtMoney(this)">
       <label for="inv-txt">Text</label>
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
@@ -1041,14 +1065,13 @@ async function renderKasse() {
       <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
     </div>
     <h2 style="margin-top:26px">Guthaben aufladen</h2>
-    ${users.map(u => `<div class="card">
-      <div class="row" style="padding-top:0"><b>${esc(u.name)}</b><b class="${u.balance < 0 ? "neg" : "pos"}">${eur(u.balance)}</b></div>
-      <div class="chips">
-        ${[15, 30, 50].map(a => `<button class="primary" onclick="topUp('${u.github}',${a})">+${a} €</button>`).join("")}
-      </div>
-      <div class="eig"><input id="amt-${u.github}" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Betrag in €">
-        <button class="primary" onclick="topUp('${u.github}', parseFloat(document.querySelector('#amt-${u.github}').value))">Buchen</button></div>
-    </div>`).join("")}
+    <div class="mut" style="margin:-6px 0 10px">Benutzer aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
+    ${users.map(u => `<details class="card ud">
+      <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
+      <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
+      <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
+        <button class="primary" onclick="bookTopUp('${u.github}')">Buchen</button></div>
+    </details>`).join("")}
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
 }
@@ -1139,14 +1162,14 @@ async function renderAdmin() {
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>
     </div>
-    <div class="card">
-      <h3>Zurücksetzen</h3>
+    <details class="card ud">
+      <summary><span class="un">Zurücksetzen</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Löscht endgültig. Wähle, was zurückgesetzt werden soll.</div>
       <label class="chk"><input type="checkbox" id="rs-days" checked> Alle Buchungen &amp; Tagesabschlüsse</label>
       <label class="chk"><input type="checkbox" id="rs-inv" checked> Alle Rechnungen</label>
       <label class="chk"><input type="checkbox" id="rs-bal" checked> Alle Guthaben auf 0,00 €</label>
       <button class="bad" onclick="resetAll()">Alles zurücksetzen</button>
-    </div>`;
+    </details>`;
 }
 
 // ===== WISCHEN: Swipe nach links/rechts wechselt den Tab =====

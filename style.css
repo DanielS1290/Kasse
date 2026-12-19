@@ -196,3 +196,10 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .crow .eu{color:var(--mut)}
 .crow button.x{width:44px;flex:0 0 44px;padding:12px 0;background:var(--card2);color:var(--red)}
 #cfg-box>button{margin-top:6px}
+.amts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.amts button{margin:0;padding:14px 0}
+.two2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.two2 .crow input.pr{flex:1}
+.two2>.crow{min-width:0}
+.two2 .crow input.pr{flex:1 1 0;min-width:0;width:0;padding:12px 8px}
+.two2 .crow button.x{width:40px;flex:0 0 40px}
