@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-5";
+const VERSION = "26.12.19-6";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -242,7 +242,7 @@ function cartItems() {
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
     if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
     else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
-    else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: "Sonstiges " + eur(v), price: v, qty }); }
+    else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
   }
   return items;
 }
