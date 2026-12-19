@@ -130,3 +130,13 @@ main.in-r{animation:inr .2s ease-out}main.in-l{animation:inl .2s ease-out}
 .opt{padding-top:28px;padding-bottom:14px}
 .opt .badge{top:5px;right:6px}.opt .minus{top:5px;left:6px}
 .grid4 .opt{padding:28px 2px 14px}
+.ov{display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-bottom:14px}
+.ov .box{background:var(--card);border-radius:20px;padding:14px 16px;display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
+.ov .box:last-child{justify-content:flex-end}
+.ov .l{font-size:14px;line-height:1.6}.ov .l b{font-weight:700}
+.ov .n{font-size:42px;font-weight:800;line-height:1;text-align:right}
+.ov .n small{display:block;font-size:12px;font-weight:500;color:var(--mut);margin-top:4px}
+.ov-t{table-layout:fixed;width:100%}
+.ov-t th.nm,.ov-t td.nm{width:30%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-t th.c,.ov-t td.c{text-align:center;font-size:13px}
+.ov-t th.mt,.ov-t td.mt{border-left:1px solid var(--line)}

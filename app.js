@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-6";
+const VERSION = "26.12.19-7";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -618,7 +618,7 @@ function render() {
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
-    ["broetchen", "Brötchen", "list"],
+    ["broetchen", "Übersicht", "list"],
     ["konto", "Konto", "user"],
     ["historie", "Historie", "history"]
   ];
@@ -631,8 +631,7 @@ function render() {
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse FRW 10</h1></div>
-      <div class="who"><div><b>${esc(session.name)}</b><span class="${balClass(session.user.balance)}">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div>
-        <button class="sm" onclick="logout()">Abmelden</button></div>
+      <div class="who"><div><span class="${balClass(session.user.balance)}" style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
@@ -713,24 +712,19 @@ function dayOverview() {
 
 function renderBroetchen() {
   const { rolls, people, mittag, brot } = dayOverview();
-  const rollRows = Object.entries(rolls).sort((a, b) => b[1] - a[1]);
   const [y, m, d] = dayStr().split("-");
+  const names = config.rolls.map(r => r.name);
+  const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
-    <h2>Heute · ${d}.${m}.${y}</h2>
-    <div class="kpis two">
-      <div class="kpi big"><b>${brot}</b><span>Brötchen</span></div>
-      <div class="kpi big"><b>${mittag}</b><span>Mittagessen</span></div>
+    <h2>Übersicht · ${d}.${m}.${y}</h2>
+    <div class="ov">
+      <div class="box"><div class="l">${names.map(n => `<div>${esc(n)} <b>${rolls[n] || 0}</b></div>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
+      <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
-    <div class="card"><h3>Brötchen</h3>
-      <table class="tbl"><tr><th>Sorte</th><th class="r">Anzahl</th></tr>
-      ${rollRows.map(([n, q]) => `<tr><td>${esc(n)}</td><td class="r">${q}</td></tr>`).join("") || `<tr><td colspan="2" class="mut">Noch keine Einträge</td></tr>`}
-      <tr class="sum"><td>Gesamt</td><td class="r">${brot}</td></tr></table>
-    </div>
-    <div class="card"><h3>Wer hat was?</h3>
-      <table class="tbl"><tr><th>Name</th><th>Brötchen</th><th class="r">Mittag</th></tr>
-      ${people.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.rolls.join(", ")) || "–"}</td><td class="r">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✔") : "–"}</td></tr>`).join("") || `<tr><td colspan="3" class="mut">Noch keine Einträge</td></tr>`}
-      </table>
-    </div>
+    <div class="card"><table class="tbl ov-t">
+      <tr><th class="nm"></th>${names.map(n => `<th class="c">${esc(n)}</th>`).join("")}<th class="c mt">Mittag</th></tr>
+      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 2}" class="mut">Noch keine Einträge</td></tr>`}
+    </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
 
@@ -792,7 +786,10 @@ async function renderKonto() {
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}
     ${invListHtml}
-    <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
+    <div class="card" style="margin-top:26px"><h3>Angemeldet als ${esc(session.name)}</h3>
+      <button class="bad" style="margin-top:0" onclick="logout()">Abmelden</button>
+    </div>
+    <div class="card"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Meine Handynummer</h3>
