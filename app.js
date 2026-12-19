@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-20";
+const VERSION = "26.12.19-21";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -368,7 +368,7 @@ async function respond(ok) {
 
   await loadData();
   render();
-  if (ok) showNotice("Betrag wird beglichen", `<b>${eur(total)}</b> werden von deinem Guthaben abgebucht.<br>Neues Guthaben: <b>${eur(session.user.balance)}</b>`);
+  if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b>${eur(session.user.balance)}</b>`);
 }
 
 function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
@@ -441,7 +441,7 @@ async function respondInvoice(id, ok) {
   }
   await loadData();
   render();
-  if (ok) showNotice("Betrag wird beglichen", `<b>${eur(amount)}</b> werden von deinem Guthaben abgebucht.<br>Neues Guthaben: <b>${eur(session.user.balance)}</b>`);
+  if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b>${eur(session.user.balance)}</b>`);
 }
 
 // ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
@@ -737,7 +737,7 @@ function renderEintragen() {
     return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div></details>`;
   };
   document.querySelector("#main").innerHTML = `
-    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
       <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
@@ -868,6 +868,9 @@ async function renderKonto() {
   const pendingHtml = pendingDayCard(pending);
   const invoiceHtml = pendingInv.map(invoiceCard).join("");
 
+  let credits = [];
+  try { credits = (await loadCredits()).filter(c => c.user === session.github).slice(-5).reverse(); } catch (e) {}
+  const creditHtml = credits.length ? `<h2 style="margin-top:26px">Gutschriften</h2><div class="card">${credits.map(c => `<div class="row"><span class="l">${esc(c.text)}<small>${new Date(c.at).toLocaleDateString("de-DE")}</small></span><b class="pos">+${eur(c.amount)}</b></div>`).join("")}</div>` : "";
   const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
   const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
 
@@ -886,6 +889,7 @@ async function renderKonto() {
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}
     ${invListHtml}
+    ${creditHtml}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
@@ -1038,6 +1042,42 @@ async function cfgSave() {
   } catch (e) { alert("Speichern fehlgeschlagen: " + e.message); }
 }
 
+// ----- GUTSCHRIFT / VERRECHNEN (z. B. Einkauf, bei dem ein Benutzer Geld vorgelegt hat) -----
+async function loadCredits() {
+  const f = await readJson("credits.json");
+  return f && Array.isArray(f.data) ? f.data : [];
+}
+async function creditUser() {
+  const gh_ = $("#cr-user").value;
+  const amount = parseFloat(String($("#cr-amt").value).replace(",", "."));
+  const text = $("#cr-txt").value.trim();
+  if (!gh_) return alert("Bitte einen Benutzer wählen.");
+  if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte einen gültigen Betrag eingeben.");
+  if (!text) return alert("Bitte einen Text eingeben (z. B. Einkauf Edeka).");
+  const u = (window._users || []).find(x => x.github === gh_);
+  if (!confirm(eur(amount) + " dem Konto von " + (u ? u.name : gh_) + " gutschreiben?\n(" + text + ")")) return;
+  const btn = $("#cr-btn"); if (btn) { btn.disabled = true; btn.textContent = "Buche …"; }
+  try {
+    await updateJson("users.json", users => {
+      const x = users.find(v => v.github === gh_);
+      if (!x) throw new Error("Benutzer nicht gefunden.");
+      x.balance = Math.round(((x.balance || 0) + amount) * 100) / 100;
+      return users;
+    }, "Gutschrift " + eur(amount) + " für " + gh_ + " (" + text + ")");
+    await updateJson("credits.json", list => {
+      list = Array.isArray(list) ? list : [];
+      list.push({ id: Date.now(), user: gh_, name: u ? u.name : gh_, text, amount, by: session.name, at: new Date().toISOString() });
+      return list;
+    }, "Gutschrift-Protokoll: " + (u ? u.name : gh_));
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "Gutschreiben"; }
+    return alert("Gutschrift fehlgeschlagen: " + e.message);
+  }
+  await loadData();
+  alert(eur(amount) + " wurden " + (u ? u.name : gh_) + " gutgeschrieben.");
+  renderKasse();
+}
+
 // ----- LIVE-STATUS (Kassierer): wer hat bezahlt? Aktualisiert sich selbst alle 15 s -----
 let liveTimer = null;
 const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } };
@@ -1125,6 +1165,17 @@ async function renderKasse() {
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
     </details>
+    <details class="card ud"><summary><span class="un">Gutschrift / Verrechnen</span></summary>
+      <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
+      <label for="cr-user">Benutzer</label>
+      <select id="cr-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
+      <label for="cr-amt">Betrag in €</label>
+      <input id="cr-amt" type="text" inputmode="numeric" placeholder="z.B. 2350 = 23,50" oninput="fmtMoney(this)">
+      <label for="cr-txt">Text</label>
+      <input id="cr-txt" placeholder="z.B. Einkauf Edeka">
+      <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
+      <div id="cr-list"></div>
+    </details>
     <div class="card"><h3>Rechnungen</h3>
       ${invoices.slice(0, 15).map(i => `<div class="row"><span class="l"><b>${esc(i.name)}</b><small>${esc(i.text)}</small>${i.status === "pending" ? waBtn(byId(i.user), `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("") || `<div class="mut">Keine Rechnungen</div>`}
     </div>
@@ -1147,6 +1198,10 @@ async function renderKasse() {
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
   startLive();
+  loadCredits().then(c => {
+    const el = document.querySelector("#cr-list");
+    if (el && c.length) el.innerHTML = `<div class="mut" style="margin:16px 0 4px"><b>Letzte Gutschriften</b></div>` + c.slice(-8).reverse().map(x => `<div class="row"><span class="l"><b>${esc(x.name)}</b><small>${esc(x.text)} · ${new Date(x.at).toLocaleDateString("de-DE")}</small></span><b class="pos">+${eur(x.amount)}</b></div>`).join("");
+  }).catch(() => {});
 }
 
 function exportBalances() {
