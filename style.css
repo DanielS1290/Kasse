@@ -170,3 +170,4 @@ button.cc.clr{background:transparent;color:var(--mut)}
 .chips{margin:0 0 10px}
 .ov .rl{font-size:13px;gap:3px 10px}.ov .rl span{white-space:nowrap}
 .ov .box{padding:14px 12px}
+.opt{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}

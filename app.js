@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-10";
+const VERSION = "26.12.19-11";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -254,6 +254,16 @@ function cartAdd(key) {
 }
 function cartSub(key) { if (cart[key] > 1) cart[key]--; else delete cart[key]; renderEintragen(); }
 function cartClear() { cart = {}; renderEintragen(); }
+// Kurz tippen = +1, lang drücken (0,5 s) = −1
+let pressT = null, pressLong = false;
+function pressStart(key) {
+  pressLong = false; clearTimeout(pressT);
+  pressT = setTimeout(() => { pressT = null; pressLong = true; if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {} cartSub(key); }, 500);
+}
+function pressEnd(key) {
+  if (pressT) { clearTimeout(pressT); pressT = null; if (!pressLong) cartAdd(key); }
+}
+function pressCancel() { clearTimeout(pressT); pressT = null; }
 async function bookCart() {
   const had = new Set();
   for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) had.add(i.article);
@@ -675,9 +685,9 @@ function renderEintragen() {
     const n = cart[key] || 0;
     if (key.startsWith("m:")) {
       if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
-      return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
+      return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
     }
-    return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
+    return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
   const labelOf = key => {
     const [k, id] = [key.slice(0, 1), key.slice(2)];
@@ -685,8 +695,6 @@ function renderEintragen() {
     if (k === "m") return (config.meals.find(x => x.id === id) || {}).name || id;
     return eur(parseFloat(id));
   };
-  const chips = Object.entries(cart).filter(([, n]) => n > 0)
-    .map(([key, n]) => `<button class="cc" onclick="cartSub('${key}')">${n}× ${esc(labelOf(key))} <u>−</u></button>`).join("");
   document.querySelector("#main").innerHTML = `
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
@@ -696,7 +704,7 @@ function renderEintragen() {
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
-    ${chips ? `<div class="chips">${chips}<button class="cc clr" onclick="cartClear()">alles leeren</button></div>` : ""}
+    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = −1${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
     </div>`;
