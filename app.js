@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-15";
+const VERSION = "26.12.19-16";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -362,7 +362,7 @@ async function topUp(github, amount) {
   render();
 }
 
-// ----- RECHNUNGEN (Kassenwart stellt in Rechnung, Benutzer bestätigt) -----
+// ----- RECHNUNGEN (Kassierer stellt in Rechnung, Benutzer bestätigt) -----
 async function loadInvoices() {
   const f = await readJson("invoices.json");
   return f && Array.isArray(f.data) ? f.data : [];
@@ -414,7 +414,7 @@ async function respondInvoice(id, ok) {
   render();
 }
 
-// ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassenwart) -----
+// ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
 const appUrl = () => location.origin + location.pathname;
 function waLink(user, text) {
   let p = ((user && user.phone) || "").replace(/[^0-9+]/g, "").replace(/^\+/, "");
@@ -527,16 +527,6 @@ async function deleteUser(i) {
   render();
 }
 
-async function saveConfig() {
-  try {
-    const obj = JSON.parse($("#config-editor").value);
-    await updateJson("config.json", () => obj, "Konfig aktualisiert von " + session.name);
-    config = obj;
-    render();
-  } catch (e) {
-    alert("Ungültiges JSON: " + e.message);
-  }
-}
 
 // ===== HISTORIE & STATISTIK =====
 async function listDayFiles() {
@@ -567,7 +557,7 @@ async function loadAllDays(limit = 90) {
 const lowLimit = () => (config && config.lowBalance) ?? 10;
 const balClass = b => (b ?? 0) < 0 ? "neg" : (b ?? 0) < lowLimit() ? "warn" : "pos";
 const lowNotice = () => (session.user.balance ?? 0) < lowLimit()
-  ? `<div class="card warnbox"><b>Guthaben niedrig (${eur(session.user.balance)})</b><div class="mut">Bitte beim Kassenwart aufladen.</div></div>` : "";
+  ? `<div class="card warnbox"><b>Du bist pleite ${eur(session.user.balance)}</b><div class="mut">Bitte beim Kassierer aufladen.</div></div>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
   fire: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2M14.5 17.5C14.22 17.74 13.76 18 13.4 18.1C12.28 18.5 11.16 17.94 10.5 17.28C11.69 17 12.4 16.12 12.61 15.23C12.78 14.43 12.46 13.77 12.33 13C12.21 12.26 12.23 11.63 12.5 10.94C12.69 11.32 12.89 11.7 13.13 12C13.9 13 15.11 13.44 15.37 14.8C15.41 14.94 15.43 15.08 15.43 15.23C15.46 16.05 15.1 16.95 14.5 17.5H14.5Z",
@@ -858,7 +848,7 @@ async function renderKonto() {
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Meine Handynummer</h3>
-      <div class="mut" style="margin:-6px 0 4px">Für Erinnerungen per WhatsApp vom Kassenwart.</div>
+      <div class="mut" style="margin:-6px 0 4px">Für Erinnerungen per WhatsApp vom Kassierer.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567">
       <button class="primary" onclick="saveMyPhone()">Speichern</button>
     </div>`;
@@ -935,10 +925,67 @@ async function renderStatistik() {
     <div class="card"><h3>Pro Artikel</h3>${bars(arts, a => a.count, a => a.count + "×")}</div>`;
 }
 
-// ----- TAB: KASSENWART -----
+// ----- TAB: KASSIERER -----
+// ----- ARTIKEL & PREISE (für Kassierer/Admin, ohne Code) -----
+let cfgDraft = null;
+const priceTxt = v => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "").replace(".", ",");
+function cfgInit() {
+  cfgDraft = {
+    rolls: config.rolls.map(r => ({ id: r.id, name: r.name, price: priceTxt(rollPrice(r)) })),
+    meals: config.meals.map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
+    extras: extraList().map(v => ({ price: priceTxt(v) }))
+  };
+}
+function cfgHtml() {
+  const rows = (kind, label) => `<div class="mut" style="margin:14px 0 6px"><b>${label}</b></div>` +
+    cfgDraft[kind].map((x, i) => `<div class="crow"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="decimal" value="${esc(x.price)}" placeholder="0,00" oninput="cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
+    `<button onclick="cfgAdd('${kind}')">+ hinzufügen</button>`;
+  return rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") +
+    `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div>` +
+    cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="decimal" value="${esc(x.price)}" placeholder="0,00" oninput="cfgSet('extras',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('extras',${i})">✕</button></div>`).join("") +
+    `<button onclick="cfgAdd('extras')">+ hinzufügen</button>
+     <button class="primary" onclick="cfgSave()">Speichern</button>`;
+}
+const cfgRefresh = () => { const b = document.querySelector("#cfg-box"); if (b) b.innerHTML = cfgHtml(); };
+function cfgSet(kind, i, field, val) { cfgDraft[kind][i][field] = val; }
+function cfgAdd(kind) { cfgDraft[kind].push(kind === "extras" ? { price: "" } : { name: "", price: "" }); cfgRefresh(); }
+function cfgDel(kind, i) { cfgDraft[kind].splice(i, 1); cfgRefresh(); }
+async function cfgSave() {
+  const num = t => { const v = parseFloat(String(t).replace(",", ".")); return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : null; };
+  const out = { ...config };
+  for (const kind of ["rolls", "meals"]) {
+    const seen = new Set(), list = [];
+    for (const x of cfgDraft[kind]) {
+      const name = (x.name || "").trim(), price = num(x.price);
+      if (!name) return alert("Bitte bei jedem Artikel einen Namen eingeben.");
+      if (price === null) return alert("Ungültiger Preis bei „" + name + "“.");
+      let id = x.id || slug(name) || "a" + Date.now();
+      while (seen.has(id)) id += "-2";
+      seen.add(id);
+      list.push({ id, name, price });
+    }
+    if (!list.length) return alert("Es muss mindestens ein Eintrag vorhanden sein (" + (kind === "rolls" ? "Brötchen" : "Mahlzeiten") + ").");
+    out[kind] = list;
+  }
+  const ex = [];
+  for (const x of cfgDraft.extras) {
+    if (!String(x.price).trim()) continue;
+    const v = num(x.price);
+    if (v === null || v === 0) return alert("Ungültiger Betrag: " + x.price);
+    ex.push(v);
+  }
+  out.extras = ex;
+  try {
+    await updateJson("config.json", () => out, "Artikel & Preise geändert von " + session.name);
+    config = out;
+    alert("Gespeichert.");
+    renderKasse();
+  } catch (e) { alert("Speichern fehlgeschlagen: " + e.message); }
+}
+
 async function renderKasse() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>Kassenwart</h2>${loading("Lade …")}`;
+  main.innerHTML = `<h2>Kassierer</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = usersFile ? usersFile.data : [];
   window._users = users;
@@ -949,7 +996,7 @@ async function renderKasse() {
   const byId = id => users.find(u => u.github === id);
 
   main.innerHTML = `
-    <h2>Kassenwart</h2>
+    <h2>Kassierer</h2>
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
@@ -1001,7 +1048,9 @@ async function renderKasse() {
       </div>
       <div class="eig"><input id="amt-${u.github}" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Betrag in €">
         <button class="primary" onclick="topUp('${u.github}', parseFloat(document.querySelector('#amt-${u.github}').value))">Buchen</button></div>
-    </div>`).join("")}`;
+    </div>`).join("")}
+    <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
+  cfgInit(); cfgRefresh();
 }
 
 function exportBalances() {
@@ -1076,14 +1125,14 @@ async function renderAdmin() {
       ${u.pin ? `<button onclick="resetPin(${i})">PIN auf 0000 zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </details>`).join("")}
-    <div class="card">
-      <h3>Neuer Benutzer</h3>
+    <details class="card ud">
+      <summary><span class="un">Neuer Benutzer</span></summary>
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
       <select id="nu-role"><option value="user">Benutzer</option><option value="kassenwart">Kassierer</option><option value="admin">Admin</option></select>
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
-    </div>
+    </details>
     <div class="card">
       <h3>Zugang für Kollegen (QR-Code)</h3>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
@@ -1097,12 +1146,6 @@ async function renderAdmin() {
       <label class="chk"><input type="checkbox" id="rs-inv" checked> Alle Rechnungen</label>
       <label class="chk"><input type="checkbox" id="rs-bal" checked> Alle Guthaben auf 0,00 €</label>
       <button class="bad" onclick="resetAll()">Alles zurücksetzen</button>
-    </div>
-    <div class="card">
-      <h3>Artikel &amp; Preise</h3>
-      <div class="mut" style="margin:-6px 0 8px">config.json</div>
-      <textarea id="config-editor" spellcheck="false">${esc(JSON.stringify(config, null, 2))}</textarea>
-      <button class="primary" onclick="saveConfig()">Konfiguration speichern</button>
     </div>`;
 }
 
