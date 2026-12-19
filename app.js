@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-23";
+const VERSION = "26.12.19-24";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -906,7 +906,6 @@ async function renderKonto() {
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
     <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
-    ${lowNotice()}
     ${invoiceHtml}
     ${pendingHtml}
     <h2 style="margin-top:26px">Heute</h2>
@@ -956,7 +955,7 @@ async function renderHistorie() {
     const [y, m, d] = date.split("-");
     const rows = [
       ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">Gutschrift: ${esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi"><b class="pos">Gutschrift</b>: ${esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(entries.reduce((a, e) => a + sum(e), 0))}</b></div>
