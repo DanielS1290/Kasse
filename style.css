@@ -203,3 +203,9 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .two2>.crow{min-width:0}
 .two2 .crow input.pr{flex:1 1 0;min-width:0;width:0;padding:12px 8px}
 .two2 .crow button.x{width:40px;flex:0 0 40px}
+.login img.logo{display:block;height:120px;width:auto;margin:0 auto 12px}
+.brand img{height:38px;width:auto;display:block}
+.ov .rl b{text-align:center}
+.crow.off input{opacity:.45}
+.crow button.x.eye{background:var(--card2);color:#fff;font-size:18px}
+.two2 .crow button.x{width:40px;flex:0 0 40px}

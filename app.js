@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-17";
+const VERSION = "26.12.19-18";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -357,7 +357,7 @@ async function respond(ok) {
   render();
 }
 
-function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { el.value = a + ",00"; el.focus(); } }
+function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
 async function bookTopUp(github) {
   const el = document.getElementById("amt-" + github);
   const amount = parseFloat(String((el && el.value) || "").replace(",", "."));
@@ -593,7 +593,7 @@ const loading = t => `<div class="card mut">${t}</div>`;
 function renderLogin() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
-      <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
+      <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Essensliste FRW 10</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
@@ -612,7 +612,7 @@ function renderChangePin() {
   const forced = session.pinForced;
   document.querySelector("#app").innerHTML = `
     <div class="login">
-      <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
+      <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Neue PIN vergeben</h1>
       <div class="mut">${forced ? "Du bist mit der Start-PIN 0000 angemeldet. Bitte vergib jetzt deine eigene 4-stellige PIN." : "Gib deine neue 4-stellige PIN ein."}</div>
       <label for="pin-new">Neue PIN</label>
@@ -667,7 +667,7 @@ function render() {
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
     <div class="top">
-      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Essensliste FRW 10</h1></div>
+      <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10</h1></div>
       <div class="who"><div><span class="${balClass(session.user.balance)}" style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
@@ -710,7 +710,8 @@ function renderEintragen() {
     }
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
-  const grp = (gid, label, list, prefix) => {
+  const grp = (gid, label, all, prefix) => {
+    const list = all.filter(a => !a.hidden);
     if (!list.length) return "";
     const n = Object.entries(cart).filter(([k]) => k.startsWith(prefix + ":")).reduce((a, [, q]) => a + q, 0);
     return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price))).join("")}</div></details>`;
@@ -719,9 +720,9 @@ function renderEintragen() {
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
-      <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
+      <div class="grid3">${config.rolls.filter(r => !r.hidden).map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
     </div>
-    <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
+    <div class="card"><div class="grid3">${config.meals.filter(x => !x.hidden).map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div></div>
     ${grp("snacks", "Snacks", config.snacks, "s")}
     ${grp("drinks", "Getränke", config.drinks, "d")}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
@@ -739,7 +740,7 @@ function dayOverview() {
   let mittag = 0, abend = 0, brot = 0;
   for (const e of (todayFile.entries || [])) {
     if (e.status === "declined") continue;
-    const p = { name: e.name || e.user, rolls: [], mittag: 0, abend: 0, total: sum(e) };
+    const p = { name: e.name || e.user, rolls: [], mittag: 0, abend: 0, other: 0, total: sum(e) };
     for (const i of e.items) {
       if (i.countOnly) {
         const n = i.name || i.article;
@@ -752,6 +753,8 @@ function dayOverview() {
       } else if (i.article === "abendessen" || /abend/i.test(i.name || "")) {
         p.abend += i.qty;
         abend += i.qty;
+      } else {
+        p.other += (i.price || 0) * i.qty;   // Kaffee, Snacks, Getränke, Beträge …
       }
     }
     people.push(p);
@@ -764,16 +767,17 @@ function renderBroetchen() {
   const { rolls, people, mittag, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
   const names = config.rolls.map(r => r.name);
+  const short = n => n.replace(/\s*Brötchen\s*$/i, "");
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
     <div class="ov">
-      <div class="box"><div class="rl">${names.map(n => `<span>${esc(n)} Brötchen</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
+      <div class="box"><div class="rl">${names.map(n => `<span>${esc(short(n))} Brötchen</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
-      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(n)}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th><th class="c bt"><span class="v">Betrag</span></th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td><td class="c bt">+${p.total.toFixed(2).replace(".", ",")}</td></tr>`).join("") || `<tr><td colspan="${names.length + 4}" class="mut">Noch keine Einträge</td></tr>`}
+      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th><th class="c bt"><span class="v">Sonstiges</span></th></tr>
+      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td><td class="c bt">${p.other > 0.004 ? "+" + p.other.toFixed(2).replace(".", ",") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 4}" class="mut">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
@@ -952,18 +956,18 @@ let cfgDraft = null;
 const priceTxt = v => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "").replace(".", ",");
 function cfgInit() {
   cfgDraft = {
-    rolls: config.rolls.map(r => ({ id: r.id, name: r.name, price: priceTxt(rollPrice(r)) })),
-    meals: config.meals.map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
-    snacks: (config.snacks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
-    drinks: (config.drinks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price) })),
+    rolls: config.rolls.map(r => ({ id: r.id, name: r.name, price: priceTxt(rollPrice(r)), hidden: !!r.hidden })),
+    meals: config.meals.map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price), hidden: !!m.hidden })),
+    snacks: (config.snacks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price), hidden: !!m.hidden })),
+    drinks: (config.drinks || []).map(m => ({ id: m.id, name: m.name, price: priceTxt(m.price), hidden: !!m.hidden })),
     extras: extraList().map(v => ({ price: priceTxt(v) }))
   };
 }
 function cfgHtml() {
   const rows = (kind, label) => `<div class="mut" style="margin:14px 0 6px"><b>${label}</b></div>` +
-    cfgDraft[kind].map((x, i) => `<div class="crow"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
+    cfgDraft[kind].map((x, i) => `<div class="crow ${x.hidden ? "off" : ""}"><input value="${esc(x.name)}" placeholder="Name" oninput="cfgSet('${kind}',${i},'name',this.value)"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('${kind}',${i},'price',this.value)"><span class="eu">€</span><button class="x eye" title="${x.hidden ? "ausgeblendet – antippen zum Einblenden" : "sichtbar – antippen zum Ausblenden"}" onclick="cfgToggle('${kind}',${i})">${x.hidden ? "🙈" : "👁"}</button><button class="x" onclick="cfgDel('${kind}',${i})">✕</button></div>`).join("") +
     `<button onclick="cfgAdd('${kind}')">+ hinzufügen</button>`;
-  return rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
+  return `<div class="mut" style="margin:4px 0 0">👁 sichtbar · 🙈 ausgeblendet (z. B. wenn nicht verfügbar, bleibt gespeichert)</div>` + rows("rolls", "Brötchen") + rows("meals", "Mahlzeiten") + rows("snacks", "Snacks") + rows("drinks", "Getränke") +
     `<div class="mut" style="margin:14px 0 6px"><b>Beträge (Schnellwahl)</b></div><div class="two2">` +
     cfgDraft.extras.map((x, i) => `<div class="crow"><input class="pr" inputmode="numeric" value="${esc(x.price)}" placeholder="0,00" oninput="fmtMoney(this);cfgSet('extras',${i},'price',this.value)"><span class="eu">€</span><button class="x" onclick="cfgDel('extras',${i})">✕</button></div>`).join("") + `</div>` +
     `<button onclick="cfgAdd('extras')">+ hinzufügen</button>
@@ -972,6 +976,7 @@ function cfgHtml() {
 const cfgRefresh = () => { const b = document.querySelector("#cfg-box"); if (b) b.innerHTML = cfgHtml(); };
 function cfgSet(kind, i, field, val) { cfgDraft[kind][i][field] = val; }
 function cfgAdd(kind) { cfgDraft[kind].push(kind === "extras" ? { price: "" } : { name: "", price: "" }); cfgRefresh(); }
+function cfgToggle(kind, i) { cfgDraft[kind][i].hidden = !cfgDraft[kind][i].hidden; cfgRefresh(); }
 function cfgDel(kind, i) { cfgDraft[kind].splice(i, 1); cfgRefresh(); }
 async function cfgSave() {
   const num = t => { const v = parseFloat(String(t).replace(",", ".")); return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : null; };
@@ -986,7 +991,7 @@ async function cfgSave() {
       let id = x.id || slug(name) || "a" + Date.now();
       while (seen.has(id)) id += "-2";
       seen.add(id);
-      list.push({ id, name, price });
+      list.push(x.hidden ? { id, name, price, hidden: true } : { id, name, price });
     }
     if (!list.length && (kind === "rolls" || kind === "meals")) return alert("Es muss mindestens ein Eintrag vorhanden sein (" + (kind === "rolls" ? "Brötchen" : "Mahlzeiten") + ").");
     out[kind] = list;
