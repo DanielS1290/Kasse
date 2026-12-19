@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-21";
+const VERSION = "26.12.19-22";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -368,7 +368,7 @@ async function respond(ok) {
 
   await loadData();
   render();
-  if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b>${eur(session.user.balance)}</b>`);
+  if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
 }
 
 function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
@@ -441,7 +441,7 @@ async function respondInvoice(id, ok) {
   }
   await loadData();
   render();
-  if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b>${eur(session.user.balance)}</b>`);
+  if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
 }
 
 // ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
@@ -595,6 +595,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const ICON = {
   fire: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2M14.5 17.5C14.22 17.74 13.76 18 13.4 18.1C12.28 18.5 11.16 17.94 10.5 17.28C11.69 17 12.4 16.12 12.61 15.23C12.78 14.43 12.46 13.77 12.33 13C12.21 12.26 12.23 11.63 12.5 10.94C12.69 11.32 12.89 11.7 13.13 12C13.9 13 15.11 13.44 15.37 14.8C15.41 14.94 15.43 15.08 15.43 15.23C15.46 16.05 15.1 16.95 14.5 17.5H14.5Z",
   plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  euro: "M15 18.5C12.5 18.5 10.32 17.08 9.24 15H15L16 13H8.58C8.53 12.67 8.5 12.34 8.5 12S8.53 11.33 8.58 11H15L16 9H9.24C10.32 6.92 12.5 5.5 15 5.5C16.61 5.5 18.09 6.09 19.23 7.07L21 5.3C19.41 3.87 17.3 3 15 3C11.08 3 7.76 5.5 6.5 9H3L2 11H6.06C6 11.33 6 11.66 6 12S6 12.67 6.06 13H3L2 15H6.5C7.76 18.5 11.08 21 15 21C17.31 21 19.41 20.13 21 18.7L19.22 16.93C18.09 17.91 16.62 18.5 15 18.5Z",
   list: "M7,5H21V7H7V5M7,13V11H21V13H7M4,4.5A1.5,1.5 0 0,1 5.5,6A1.5,1.5 0 0,1 4,7.5A1.5,1.5 0 0,1 2.5,6A1.5,1.5 0 0,1 4,4.5M4,10.5A1.5,1.5 0 0,1 5.5,12A1.5,1.5 0 0,1 4,13.5A1.5,1.5 0 0,1 2.5,12A1.5,1.5 0 0,1 4,10.5M7,19V17H21V19H7M4,16.5A1.5,1.5 0 0,1 5.5,18A1.5,1.5 0 0,1 4,19.5A1.5,1.5 0 0,1 2.5,18A1.5,1.5 0 0,1 4,16.5Z",
   user: "M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z",
   history: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
@@ -671,11 +672,12 @@ function render() {
   if (session.mustChangePin) return renderChangePin();
   removePopup();
   stopLive();
+  lastPopupCheck = 0;
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
     ["broetchen", "Übersicht", "list"],
-    ["konto", "Konto", "user"],
+    ["konto", "Konto", "euro"],
     ["historie", "Historie", "history"]
   ];
   if (session.role !== "user") tabs.push(["kasse", "Kasse", "cash"]);
@@ -750,7 +752,7 @@ function renderEintragen() {
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
     </div>`;
-  showPendingPopup();
+  checkPopups();
 }
 
 // ----- TAB: BRÖTCHEN -----
@@ -834,12 +836,36 @@ const invoiceCard = i => `
     </div>`;
 
 // Pop-up auf der Startseite: offene Zahlungen (Tagesabschluss / Rechnungen)
-function showNotice(title, text) {
+function showNotice(title, text, okJs = "") {
   const old = document.querySelector("#notice"); if (old) old.remove();
   const div = document.createElement("div");
   div.id = "notice"; div.className = "modal"; div.style.zIndex = 60;
-  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0">${title}</h2><div style="font-size:16px;line-height:1.5">${text}</div><button class="primary" onclick="document.querySelector('#notice').remove()">OK</button></div></div>`;
+  div.innerHTML = `<div class="sheet"><div class="card" style="text-align:center"><h2 style="margin-top:0">${title}</h2><div style="font-size:17px;line-height:1.6">${text}</div><button class="primary" onclick="${okJs}document.querySelector('#notice').remove()">OK</button></div></div>`;
   document.body.appendChild(div);
+}
+// Gutschriften beim Begünstigten: einmal als Pop-up anzeigen, dann als gesehen markieren
+async function ackCredits(ids) {
+  try {
+    await updateJson("credits.json", list => { (Array.isArray(list) ? list : []).forEach(c => { if (ids.includes(c.id)) c.seenAt = new Date().toISOString(); }); return list; }, "Gutschrift gesehen – " + session.name);
+    await loadData(); render();
+  } catch (e) {}
+}
+async function showCreditNotice() {
+  if (!session || activeTab !== "eintragen" || session.mustChangePin || document.querySelector("#notice")) return;
+  let list = [];
+  try { list = (await loadCredits()).filter(c => c.user === session.github && !c.seenAt); } catch (e) { return; }
+  if (!list.length || document.querySelector("#notice")) return;
+  let bal = session.user.balance;
+  try { const f = await readJson("users.json"); const u = f && f.data.find(x => x.github === session.github); if (u) bal = u.balance; } catch (e) {}
+  const total = list.reduce((a, c) => a + c.amount, 0);
+  showNotice("Gutschrift", list.map(c => `<b class="pos">+${eur(c.amount)}</b><br><span class="mut">${esc(c.text)}</span>`).join("<br><br>") + `<br><br>Aktuelles Guthaben: <b class="${balClass(bal)}">${eur(bal)}</b>`, `ackCredits([${list.map(c => c.id).join(",")}]);`);
+}
+let lastPopupCheck = 0;
+function checkPopups() {
+  if (Date.now() - lastPopupCheck < 30000) return;
+  lastPopupCheck = Date.now();
+  showPendingPopup();
+  showCreditNotice();
 }
 let popupLater = false;
 function removePopup() { const p = document.querySelector("#popup"); if (p) p.remove(); }
@@ -876,7 +902,7 @@ async function renderKonto() {
 
   const entriesHtml = my.length ? my.map(e => `
     <div class="card">
-      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad" onclick="cancelAll()">Alles stornieren</button>` : ""}</div>
+      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
       ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
     </div>`).join("") : `<div class="card mut">Heute noch nichts eingetragen.</div>`;
 

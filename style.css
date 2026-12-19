@@ -232,3 +232,5 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .pending .row:has(+ .row.sum){border-bottom-color:#fff}
 .kpis.three-k{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .kpis.three-k .kpi b{font-size:17px}
+.row button.xbtn{padding:6px 10px;display:flex;align-items:center;justify-content:center}
+.row button.xbtn svg{display:block}
