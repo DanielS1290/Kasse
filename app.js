@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-22";
+const VERSION = "26.12.19-23";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -253,7 +253,7 @@ async function cancelAll() {
 // ----- WARENKORB: erst alles antippen, dann unten buchen -----
 let cart = {};          // key -> Anzahl; r:<id> Brötchen, m:<id> Mahlzeit, x:<betrag> Sonstiges
 let booking = false;
-const openG = { snacks: false, drinks: false };
+const openG = { sd: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
 const rollPrice = r => r.price ?? config.breakfast.price;
 function cartItems() {
@@ -589,7 +589,7 @@ const balClass = b => (b ?? 0) < 0 ? "neg" : (b ?? 0) < lowLimit() ? "warn" : "p
 const lowNotice = () => {
   const b = session.user.balance ?? 0;
   if (b >= lowLimit()) return "";
-  return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite" : "Du bist fast pleite"} ${eur(b)}</b><div class="mut">Bitte beim Kassierer aufladen.</div></div>`;
+  return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite" : "Du bist fast pleite"}</b><div style="margin-top:2px">Kontostand: <b>${eur(b)}</b></div><div class="mut" style="margin-top:2px">Bitte beim Kassierer aufladen.</div></div>`;
 };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
@@ -732,11 +732,12 @@ function renderEintragen() {
     }
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   };
-  const grp = (gid, label, all, prefix) => {
-    const list = all;
-    if (!list.length) return "";
-    const n = Object.entries(cart).filter(([k]) => k.startsWith(prefix + ":")).reduce((a, [, q]) => a + q, 0);
-    return `<details class="card ud" ${openG[gid] ? "open" : ""} ontoggle="openG['${gid}']=this.open"><summary><span class="un">${label}${n ? " (" + n + ")" : ""}</span></summary><div class="grid3" style="margin-top:10px">${list.map(a => tile(prefix + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div></details>`;
+  const sdGroup = () => {
+    const sn = config.snacks || [], dr = config.drinks || [];
+    if (!sn.length && !dr.length) return "";
+    const n = Object.entries(cart).filter(([k]) => k.startsWith("s:") || k.startsWith("d:")).reduce((a, [, q]) => a + q, 0);
+    const part = (label, list, pre) => list.length ? `<div class="sub">${label}</div><div class="grid3">${list.map(a => tile(pre + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div>` : "";
+    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
@@ -745,8 +746,7 @@ function renderEintragen() {
       <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
-    ${grp("snacks", "Snacks", config.snacks, "s")}
-    ${grp("drinks", "Getränke", config.drinks, "d")}
+    ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
     <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = auf 0${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
@@ -894,9 +894,6 @@ async function renderKonto() {
   const pendingHtml = pendingDayCard(pending);
   const invoiceHtml = pendingInv.map(invoiceCard).join("");
 
-  let credits = [];
-  try { credits = (await loadCredits()).filter(c => c.user === session.github).slice(-5).reverse(); } catch (e) {}
-  const creditHtml = credits.length ? `<h2 style="margin-top:26px">Gutschriften</h2><div class="card">${credits.map(c => `<div class="row"><span class="l">${esc(c.text)}<small>${new Date(c.at).toLocaleDateString("de-DE")}</small></span><b class="pos">+${eur(c.amount)}</b></div>`).join("")}</div>` : "";
   const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
   const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
 
@@ -915,7 +912,6 @@ async function renderKonto() {
     <h2 style="margin-top:26px">Heute</h2>
     ${entriesHtml}
     ${invListHtml}
-    ${creditHtml}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
@@ -930,25 +926,41 @@ async function renderKonto() {
 }
 
 // ----- TAB: HISTORIE -----
+const hhmm = iso => { try { return iso ? new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : ""; } catch (e) { return ""; } };
+const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 async function renderHistorie() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Historie</h2>${loading("Lade Daten …")}`;
   const files = await listDayFiles();
-  let html = `<h2>Historie</h2>`;
-  let any = false;
+  const isUser = session.role === "user";
+  let credits = [];
+  try { credits = (await loadCredits()).filter(c => !isUser || c.user === session.github); } catch (e) {}
 
+  // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
+  const days = {};
   for (const f of files.slice(0, 30)) {
     const day = await loadDayFile(f);
     if (!day) continue;
-    const mine = day.entries.filter(e => e.user === session.github);
-    if (session.role === "user" && mine.length === 0) continue;
-    const list = session.role === "user" ? mine : day.entries;
-    if (!list.length) continue;
+    days[day.date] = { entries: isUser ? day.entries.filter(e => e.user === session.github) : day.entries, credits: [] };
+  }
+  for (const c of credits) {
+    const k = isoDay(new Date(c.at));
+    (days[k] = days[k] || { entries: [], credits: [] }).credits.push(c);
+  }
+
+  let html = `<h2>Historie</h2>`, any = false;
+  for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
+    const { entries, credits: cr } = days[date];
+    if (!entries.length && !cr.length) continue;
     any = true;
-    const [y, m, d] = day.date.split("-");
+    const [y, m, d] = date.split("-");
+    const rows = [
+      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">Gutschrift: ${esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
+    ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
-      <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(list.reduce((s, e) => s + sum(e), 0))}</b></div>
-      ${list.map(e => `<div class="hrow ${session.role === "user" ? "own" : ""}">${session.role === "user" ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span>${chip(e.status)}</div>`).join("")}
+      <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(entries.reduce((a, e) => a + sum(e), 0))}</b></div>
+      ${rows.map(r => r.html).join("")}
     </div>`;
   }
   main.innerHTML = html + (any ? "" : `<div class="card mut">Keine Einträge vorhanden.</div>`);

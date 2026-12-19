@@ -234,3 +234,8 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .kpis.three-k .kpi b{font-size:17px}
 .row button.xbtn{padding:6px 10px;display:flex;align-items:center;justify-content:center}
 .row button.xbtn svg{display:block}
+.warnbox{text-align:center}
+details.ud>summary.ctr{justify-content:center}
+details.ud>summary.ctr::after{margin-left:10px}
+details.ud>summary.ctr .un{text-align:center}
+.sub{text-align:center;color:var(--mut);font-size:12px;font-weight:600;margin:12px 0 8px}
