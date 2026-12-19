@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-13";
+const VERSION = "26.12.19-14";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -589,7 +589,7 @@ function renderLogin() {
     <div class="login">
       <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
       <h1>Essensliste FRW 10</h1>
-      <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
+      <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
       <input id="login-name" placeholder="z.B. Max" autocomplete="username" value="${esc(lastName())}">
       <label for="login-pin">PIN (4 Ziffern)</label>
