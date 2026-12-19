@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-3";
+const VERSION = "26.12.19-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -271,7 +271,8 @@ function rollCounts() {
 
 // ===== TAGESABSCHLUSS (PUSH / ABSTIMMUNG) =====
 async function pushDay() {
-  if (!confirm("Alle offenen Beträge heute pushen und GitHub-Issue erstellen?")) return;
+  if (!confirm("Alle offenen Beträge heute abschließen? Danach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
+  window._sent = {};
   const today = dayStr();
 
   // 1. Status auf "pushed" setzen
@@ -338,18 +339,27 @@ async function loadInvoices() {
 
 async function createInvoice() {
   const user = $("#inv-user").value;
-  const amount = Math.round(parseFloat($("#inv-amt").value) * 100) / 100;
+  const amount = Math.round(parseFloat(String($("#inv-amt").value).replace(",", ".")) * 100) / 100;
   const text = $("#inv-txt").value.trim();
   if (!user) return alert("Bitte Benutzer wählen.");
   if (!amount || amount <= 0) return alert("Bitte gültigen Betrag eingeben.");
   if (!text) return alert("Bitte einen Text eingeben.");
   const target = (window._users || []).find(u => u.github === user);
-  await updateJson("invoices.json", list => {
-    list = list || [];
-    list.push({ id: Date.now(), user, name: target ? target.name : user, text, amount, status: "pending", createdBy: session.name, createdAt: new Date().toISOString() });
-    return list;
-  }, "Rechnung " + eur(amount) + " für " + (target ? target.name : user));
-  render();
+  const inv = { id: Date.now(), user, name: target ? target.name : user, text, amount, status: "pending", createdBy: session.name, createdAt: new Date().toISOString() };
+  const btn = document.querySelector("#inv-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Speichere …"; }
+  try {
+    await updateJson("invoices.json", list => {
+      list = Array.isArray(list) ? list : [];
+      list.push(inv);
+      return list;
+    }, "Rechnung " + eur(amount) + " für " + inv.name);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "In Rechnung stellen"; }
+    return alert("Rechnung konnte nicht gespeichert werden: " + e.message);
+  }
+  window._lastInv = inv;
+  renderKasse();
 }
 
 async function respondInvoice(id, ok) {
@@ -381,7 +391,22 @@ function waLink(user, text) {
   else if (p.startsWith("0")) p = "49" + p.slice(1);
   return "https://wa.me/" + p + "?text=" + encodeURIComponent(text);
 }
-const waBtn = (user, text) => `<a class="wa" href="${waLink(user, text)}" target="_blank" rel="noopener">WhatsApp</a>`;
+const hasPhone = user => !!(user && user.phone && user.phone.replace(/\D/g, "").length >= 6);
+const waBtn = (user, text) => hasPhone(user)
+  ? `<a class="wa" href="${waLink(user, text)}" target="_blank" rel="noopener">WhatsApp</a>`
+  : `<small style="color:var(--warn,#e0a030)">keine Handynummer – Benutzer muss sie im Tab Konto eintragen</small>`;
+const dayMsg = (e, d, m) => `Hallo ${e.name || e.user}, am ${d}.${m}. sind bei dir ${eur(sum(e))} offen (${itemsText(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
+window._sent = window._sent || {};
+// Nächste Nachricht des Tagesabschlusses öffnen (ein Tipp = eine Person, Browser erlauben nur ein Fenster pro Tipp)
+function sendNext() {
+  const [y, m, d] = dayStr().split("-");
+  const users = window._users || [];
+  const e = ((todayFile && todayFile.entries) || []).find(x => x.status === "pushed" && !window._sent[x.user] && hasPhone(users.find(u => u.github === x.user)));
+  if (!e) return;
+  window._sent[e.user] = true;
+  window.open(waLink(users.find(u => u.github === e.user), dayMsg(e, d, m)), "_blank");
+  renderKasse();
+}
 
 // ===== ADMIN =====
 const slug = n => n.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "user";
@@ -857,6 +882,21 @@ async function renderKasse() {
   main.innerHTML = `
     <h2>Kassenwart</h2>
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
+    ${(() => {
+      const pushed = entries.filter(e => e.status === "pushed");
+      if (!pushed.length) return "";
+      const todo = pushed.filter(e => !window._sent[e.user] && hasPhone(byId(e.user)));
+      const nophone = pushed.filter(e => !hasPhone(byId(e.user)));
+      return `<div class="card" style="margin-top:18px"><h3>Offene Beträge per WhatsApp senden</h3>
+        <button class="primary" style="margin-top:0" ${todo.length ? 'onclick="sendNext()"' : "disabled"}>${todo.length ? "Nächste Nachricht: " + esc(todo[0].name || todo[0].user) + " (" + eur(sum(todo[0])) + ") – " + todo.length + " offen" : "Alle Nachrichten geöffnet"}</button>
+        <div class="mut" style="margin:6px 0">Pro Tipp öffnet sich WhatsApp für eine Person. Dort nur noch auf Senden tippen, zurück zur App und erneut tippen.</div>
+        ${pushed.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${eur(sum(e))}${window._sent[e.user] ? " · geöffnet ✔" : ""}</small></span><span>${waBtn(byId(e.user), dayMsg(e, d, m))}</span></div>`).join("")}
+        ${nophone.length ? `<div class="mut">Ohne Handynummer: ${nophone.map(e => esc(e.name || e.user)).join(", ")}</div>` : ""}</div>`;
+    })()}
+    ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
+      <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
+      ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : `<div class="mut" style="margin-top:8px">Keine Handynummer hinterlegt – der Benutzer sieht die Rechnung beim nächsten Öffnen der App im Tab Konto.</div>`}
+    </div>` : ""}
     <div class="card" style="margin-top:18px"><h3>Einträge heute</h3>
       ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
     </div>
@@ -865,10 +905,10 @@ async function renderKasse() {
       <label for="inv-user">Benutzer</label>
       <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
       <label for="inv-amt">Betrag in €</label>
-      <input id="inv-amt" type="number" inputmode="decimal" step="0.01" min="0">
+      <input id="inv-amt" type="text" inputmode="decimal" placeholder="z.B. 2,50">
       <label for="inv-txt">Text</label>
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
-      <button class="primary" onclick="createInvoice()">In Rechnung stellen</button>
+      <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
     </div>
     <div class="card"><h3>Rechnungen</h3>
       ${invoices.slice(0, 15).map(i => `<div class="row"><span class="l"><b>${esc(i.name)}</b><small>${esc(i.text)}</small>${i.status === "pending" ? waBtn(byId(i.user), `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("") || `<div class="mut">Keine Rechnungen</div>`}
