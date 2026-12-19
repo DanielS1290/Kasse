@@ -140,3 +140,6 @@ main.in-r{animation:inr .2s ease-out}main.in-l{animation:inl .2s ease-out}
 .ov-t th.nm,.ov-t td.nm{width:30%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ov-t th.c,.ov-t td.c{text-align:center;font-size:13px}
 .ov-t th.mt,.ov-t td.mt{border-left:1px solid var(--line)}
+.egg{font-size:12px;font-weight:500;color:var(--mut)}
+.opt.done{background:var(--card);color:#6b6d75;opacity:1;box-shadow:none}
+.opt.done small{color:#6b6d75}

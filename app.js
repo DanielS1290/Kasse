@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-7";
+const VERSION = "26.12.19-8";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -247,11 +247,17 @@ function cartItems() {
   return items;
 }
 const cartTotal = () => Math.round(cartItems().reduce((a, i) => a + i.price * i.qty, 0) * 100) / 100;
-function cartAdd(key) { cart[key] = (cart[key] || 0) + 1; renderEintragen(); }
+function cartAdd(key) {
+  if (key.startsWith("m:")) { if (cart[key]) delete cart[key]; else cart[key] = 1; }  // Einfachwahl: Antippen wählt an/ab
+  else cart[key] = (cart[key] || 0) + 1;
+  renderEintragen();
+}
 function cartSub(key) { if (cart[key] > 1) cart[key]--; else delete cart[key]; renderEintragen(); }
 function cartClear() { cart = {}; renderEintragen(); }
 async function bookCart() {
-  const items = cartItems();
+  const had = new Set();
+  for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) had.add(i.article);
+  const items = cartItems().filter(i => i.countOnly || i.article.startsWith("extra-") || !had.has(i.article));
   if (!items.length || booking) return;
   booking = true;
   const btn = document.querySelector("#book-btn");
@@ -558,7 +564,7 @@ function renderLogin() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <svg class="logo" viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg>
-      <h1>Kasse FRW 10</h1>
+      <h1>Essensliste FRW 10</h1>
       <div class="mut">Feuerwache · Frühstück &amp; Mahlzeiten</div>
       <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
       <input id="login-name" placeholder="z.B. Max" autocomplete="username" value="${esc(lastName())}">
@@ -630,7 +636,7 @@ function render() {
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
     <div class="top">
-      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Kasse FRW 10</h1></div>
+      <div class="brand"><svg viewBox="0 0 24 24"><path d="${ICON.fire}"/></svg><h1>Essensliste FRW 10</h1></div>
       <div class="who"><div><span class="${balClass(session.user.balance)}" style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
@@ -663,8 +669,14 @@ function renderEintragen() {
   const mine = (todayFile.entries || []).filter(e => e.user === session.github && (e.status === "open" || e.status === "pushed"));
   const booked = Math.round(mine.reduce((a, e) => a + sum(e), 0) * 100) / 100;
   const add = cartTotal();
+  const done = new Set();   // heute schon gebuchte Einfachwahl-Artikel
+  for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) done.add(i.article);
   const tile = (key, title, price) => {
     const n = cart[key] || 0;
+    if (key.startsWith("m:")) {
+      if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
+      return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
+    }
     return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span><u class="minus" onclick="event.stopPropagation();cartSub('${key}')">−</u>` : ""}</button>`;
   };
   document.querySelector("#main").innerHTML = `
@@ -674,7 +686,7 @@ function renderEintragen() {
     </div>
     ${lowNotice()}
     <div class="card">
-      <h3>Frühstück</h3>
+      <h3>Frühstück <span class="egg">(+ Frühstücksei)</span></h3>
       <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
       <div class="grid3" style="margin-top:10px">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div>
       <div class="grid4" style="margin-top:10px">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div>
@@ -731,7 +743,7 @@ function renderBroetchen() {
 async function shareList() {
   const { rolls, people, mittag, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
-  const text = `Kasse FRW 10 – ${d}.${m}.${y}\n\nBrötchen:\n` +
+  const text = `Essensliste FRW 10 – ${d}.${m}.${y}\n\nBrötchen:\n` +
     Object.entries(rolls).map(([n, q]) => `${n}: ${q}`).join("\n") + `\nGesamt: ${brot}\n\n` +
     `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "");
   try {

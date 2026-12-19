@@ -1,6 +1,6 @@
 {
-  "name": "Kasse FRW 10",
-  "short_name": "Kasse FRW 10",
+  "name": "Essensliste FRW 10",
+  "short_name": "Essensliste FRW 10",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
