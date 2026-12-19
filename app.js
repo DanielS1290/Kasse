@@ -11,13 +11,12 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-4";
+const VERSION = "26.12.19-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
 let config = null;         // config.json
 let todayFile = null;      // days/YYYY-MM-DD.json
-let breakfastPicks = [];   // gewählte Brötchen-IDs fürs Frühstück
 let activeTab = "eintragen";
 let historyCache = [];     // Cache für geladene Tage
 
@@ -80,23 +79,24 @@ async function updateJson(path, mutator, message) {
 // ===== DATEN LADEN =====
 function defaultConfig() {
   return {
-    breakfast: { rolls: 1, price: 1.50 },
+    breakfast: { price: 1.50 },
     rolls: [
-      { id: "normal", name: "Normal" },
-      { id: "roggen", name: "Roggen" },
-      { id: "koerner", name: "Körner" }
+      { id: "normal", name: "Normal", price: 1.50 },
+      { id: "roggen", name: "Roggen", price: 1.50 },
+      { id: "koerner", name: "Körner", price: 2.00 }
     ],
     meals: [
       { id: "mittagessen", name: "Mittagessen", price: 5.00 },
-      { id: "abendessen", name: "Abendessen", price: 4.00 },
-      { id: "kaffee", name: "Kaffee", price: 1.00 }
-    ]
+      { id: "kaffee", name: "Kaffee", price: 1.00 },
+      { id: "abendessen", name: "Abendessen", price: 1.00 }
+    ],
+    extras: [0.30, 0.50, 0.80, 1.00]
   };
 }
 
 async function loadData() {
   const c = await readJson("config.json");
-  config = c ? c.data : defaultConfig();
+  config = c && c.data && c.data.rolls && c.data.meals ? c.data : defaultConfig();
   const t = await readJson(dayPath());
   todayFile = t ? t.data : { date: dayStr(), entries: [] };
   const u = await readJson("users.json");
@@ -183,6 +183,7 @@ function forgetToken() {
 
 function logout() {
   session = null;
+  cart = {};
   try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); } catch (e) {}
   render();
 }
@@ -191,46 +192,23 @@ function logout() {
 async function addItems(items, label) {
   await updateJson(dayPath(), day => {
     day = day || { date: dayStr(), entries: [] };
+    day.entries = day.entries || [];
     let e = day.entries.find(x => x.user === session.github && x.status === "open");
     if (!e) {
       e = { user: session.github, name: session.name, items: [], status: "open", createdAt: new Date().toISOString() };
       day.entries.push(e);
     }
     for (const it of items) {
-      const ex = e.items.find(i => i.article === it.article);
-      if (ex && !it.countOnly) ex.qty += it.qty;
-      else if (ex && it.countOnly) ex.qty += it.qty;
-      else e.items.push(it);
+      const ex = e.items.find(i => i.article === it.article && i.price === it.price);
+      if (ex) ex.qty += it.qty;
+      else e.items.push({ ...it });
     }
     e.log = e.log || [];
-    e.log.push({ id: Date.now(), label, items: items.map(i => ({ article: i.article, qty: i.qty })) });
+    e.log.push({ id: Date.now(), label, items: items.map(i => ({ article: i.article, qty: i.qty, price: i.price })) });
     return day;
   }, label + " – " + session.name);
   await loadData();
   render();
-}
-
-function pickRoll(id) {
-  if (config.breakfast.rolls === 1) breakfastPicks = [id];
-  else if (breakfastPicks.length >= config.breakfast.rolls) return;
-  else breakfastPicks.push(id);
-  render();
-}
-
-function removeRoll(index) {
-  breakfastPicks.splice(index, 1);
-  render();
-}
-
-async function submitBreakfast() {
-  const items = breakfastPicks.map(id => {
-    const r = config.rolls.find(r => r.id === id) || { name: id };
-    return { article: id, name: r.name, price: 0, qty: 1, countOnly: true };
-  });
-  items.push({ article: "fruehstueck", name: "Frühstück", price: config.breakfast.price, qty: 1 });
-  const label = "Frühstück (" + items.filter(i => i.countOnly).map(i => i.name).join(", ") + ")";
-  breakfastPicks = [];
-  await addItems(items, label);
 }
 
 async function cancelBooking(id) {
@@ -240,7 +218,7 @@ async function cancelBooking(id) {
     const b = e && (e.log || []).find(l => l.id === id);
     if (!b) throw new Error("Buchung nicht mehr vorhanden.");
     for (const it of b.items) {
-      const ex = e.items.find(i => i.article === it.article);
+      const ex = e.items.find(i => i.article === it.article && (it.price === undefined || i.price === it.price));
       if (ex) ex.qty -= it.qty;
     }
     e.items = e.items.filter(i => i.qty > 0);
@@ -252,7 +230,41 @@ async function cancelBooking(id) {
   render();
 }
 
-const addMeal = m => addItems([{ article: m.id, name: m.name, price: m.price, qty: 1 }], m.name);
+// ----- WARENKORB: erst alles antippen, dann unten buchen -----
+let cart = {};          // key -> Anzahl; r:<id> Brötchen, m:<id> Mahlzeit, x:<betrag> Sonstiges
+let booking = false;
+const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
+const rollPrice = r => r.price ?? config.breakfast.price;
+function cartItems() {
+  const items = [];
+  for (const [key, qty] of Object.entries(cart)) {
+    if (!(qty > 0)) continue;
+    const [kind, id] = [key.slice(0, 1), key.slice(2)];
+    if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
+    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
+    else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: "Sonstiges " + eur(v), price: v, qty }); }
+  }
+  return items;
+}
+const cartTotal = () => Math.round(cartItems().reduce((a, i) => a + i.price * i.qty, 0) * 100) / 100;
+function cartAdd(key) { cart[key] = (cart[key] || 0) + 1; renderEintragen(); }
+function cartSub(key) { if (cart[key] > 1) cart[key]--; else delete cart[key]; renderEintragen(); }
+function cartClear() { cart = {}; renderEintragen(); }
+async function bookCart() {
+  const items = cartItems();
+  if (!items.length || booking) return;
+  booking = true;
+  const btn = document.querySelector("#book-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Buche …"; }
+  try {
+    await addItems(items, "Buchung: " + items.map(i => i.qty + "× " + i.name).join(", "));
+    cart = {};
+    render();
+  } catch (e) {
+    alert("Buchung fehlgeschlagen: " + e.message);
+    renderEintragen();
+  } finally { booking = false; }
+}
 
 // ===== BRÖTCHEN-ÜBERSICHT =====
 function rollCounts() {
@@ -645,37 +657,32 @@ function setTab(t) {
   window.scrollTo(0, 0);
 }
 
-const addMealById = id => addMeal(config.meals.find(m => m.id === id));
 
 // ----- TAB: EINTRAGEN -----
 function renderEintragen() {
-  const max = config.breakfast.rolls;
-  const rollBtns = config.rolls.map(r => {
-    const count = breakfastPicks.filter(p => p === r.id).length;
-    return `<button class="opt ${max === 1 && count ? "sel" : ""}" onclick="pickRoll('${r.id}')">${esc(r.name)}${max > 1 && count ? `<span class="badge">${count}</span>` : ""}</button>`;
-  }).join("");
-
-  const picksHtml = breakfastPicks.length
-    ? `<div class="picks">${breakfastPicks.map((p, idx) => {
-        const r = config.rolls.find(x => x.id === p) || { name: p };
-        return `<span class="pick">${esc(r.name)} <u onclick="removeRoll(${idx})">✕</u></span>`;
-      }).join("")}</div>` : "";
-
-  const dots = Array.from({ length: max }, (_, i) => `<i class="${i < breakfastPicks.length ? "on" : ""}"></i>`).join("");
-
+  const [y, m, d] = dayStr().split("-");
+  const mine = (todayFile.entries || []).filter(e => e.user === session.github && (e.status === "open" || e.status === "pushed"));
+  const booked = Math.round(mine.reduce((a, e) => a + sum(e), 0) * 100) / 100;
+  const add = cartTotal();
+  const tile = (key, title, price) => {
+    const n = cart[key] || 0;
+    return `<button class="opt ${n ? "sel" : ""}" onclick="cartAdd('${key}')"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span><u class="minus" onclick="event.stopPropagation();cartSub('${key}')">−</u>` : ""}</button>`;
+  };
   document.querySelector("#main").innerHTML = `
-    <h2>Heute eintragen</h2>
+    <div class="daybar">
+      <div><small>Dienst am</small><b>${d}.${m}.</b></div>
+      <div class="r"><small>Betrag offen</small><b>${eur(booked)}</b>${add ? `<span class="plus">+ ${eur(add)} = ${eur(booked + add)}</span>` : ""}</div>
+    </div>
     ${lowNotice()}
     <div class="card">
-      <h3>Frühstück · ${eur(config.breakfast.price)}</h3>
-      <div class="mut" style="margin:-6px 0 12px">${max === 1 ? "Wähle 1 Brötchen" : `Wähle ${max} Brötchen`}</div>
-      <div class="${config.rolls.length === 3 ? "grid3" : "grid"}">${rollBtns}</div>
-      ${max > 1 ? `<div class="dots">${dots}</div>${picksHtml}` : ""}
-      <button class="primary" ${breakfastPicks.length === max ? "" : "disabled"} onclick="submitBreakfast()">${max === 1 ? "Frühstück buchen" : `Frühstück buchen (${breakfastPicks.length}/${max})`}</button>
+      <h3>Frühstück</h3>
+      <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)))).join("")}</div>
+      <div class="grid3" style="margin-top:10px">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price))).join("")}</div>
+      <div class="grid4" style="margin-top:10px">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div>
     </div>
-    <div class="card">
-      <h3>Weitere Mahlzeiten</h3>
-      <div class="grid">${config.meals.map(m => `<button class="opt meal" onclick="addMealById('${m.id}')"><b>${esc(m.name)}</b><span>${eur(m.price)}</span></button>`).join("")}</div>
+    <div class="bookbar">
+      <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
+      ${Object.keys(cart).length ? `<button class="clr" onclick="cartClear()">Auswahl leeren</button>` : ""}
     </div>`;
 }
 
@@ -839,7 +846,7 @@ async function renderStatistik() {
       perUser[e.user].total += s;
       perUser[e.user].count += 1;
       for (const i of e.items) {
-        if (i.countOnly) { rollTotal += i.qty; continue; }
+        if (i.countOnly) { rollTotal += i.qty; if (!i.price) continue; }
         perArticle[i.article] = perArticle[i.article] || { name: i.name || i.article, count: 0, total: 0 };
         perArticle[i.article].count += i.qty;
         perArticle[i.article].total += i.price * i.qty;

@@ -115,3 +115,18 @@ a.wa{display:inline-block;margin-top:8px;padding:6px 12px;border-radius:12px;bac
 @keyframes inr{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
 @keyframes inl{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
 main.in-r{animation:inr .2s ease-out}main.in-l{animation:inl .2s ease-out}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.grid4 .opt{padding:14px 2px}.grid4 .opt small{display:none}
+.opt b{font-weight:700}
+.opt .minus{position:absolute;top:6px;left:6px;width:24px;height:24px;border-radius:12px;background:rgba(0,0,0,.35);font-size:18px;line-height:22px;text-decoration:none;text-align:center}
+.daybar{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;background:var(--card);border-radius:20px;padding:14px 18px;margin:6px 0 14px}
+.daybar small{display:block;color:var(--mut);font-size:12px}
+.daybar b{font-size:22px;font-weight:800}
+.daybar .r{text-align:right}
+.daybar .plus{display:block;color:var(--green);font-size:13px;font-weight:600}
+.bookbar{position:sticky;bottom:calc(68px + env(safe-area-inset-bottom,0px));padding-top:8px;background:linear-gradient(transparent,var(--bg) 30%)}
+.bookbar button.primary{margin-top:0;padding:16px;font-size:18px}
+.bookbar .clr{background:transparent;color:var(--mut);margin-top:4px;padding:8px;font-size:13px}
+.opt{padding-top:28px;padding-bottom:14px}
+.opt .badge{top:5px;right:6px}.opt .minus{top:5px;left:6px}
+.grid4 .opt{padding:28px 2px 14px}
