@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.19-24";
+const VERSION = "26.12.20-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -255,6 +255,8 @@ let cart = {};          // key -> Anzahl; r:<id> Brötchen, m:<id> Mahlzeit, x:<
 let booking = false;
 const openG = { sd: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
+const sundayItems = () => (config.sunday && config.sunday.items && config.sunday.items.length ? config.sunday.items : [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }]);
+const sundayOn = () => !!(config.sunday && config.sunday.active);
 const rollPrice = r => r.price ?? config.breakfast.price;
 function cartItems() {
   const items = [];
@@ -262,6 +264,7 @@ function cartItems() {
     if (!(qty > 0)) continue;
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
     if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r && !r.hidden) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
+    else if (kind === "b") { const r = sundayItems().find(x => x.id === id); if (r && sundayOn()) items.push({ article: "b-" + r.id, name: r.name, price: r.price, qty, countOnly: true }); }
     else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
     else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a && !a.hidden) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
     else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
@@ -743,7 +746,7 @@ function renderEintragen() {
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
-      <div class="grid3">${config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
+      <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
     ${sdGroup()}
@@ -788,13 +791,15 @@ function dayOverview() {
 function renderBroetchen() {
   const { rolls, people, mittag, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
-  const names = config.rolls.map(r => r.name);
+  const names = (sundayOn() ? sundayItems() : config.rolls).map(r => r.name);
+  Object.keys(rolls).forEach(n => { if (!names.includes(n)) names.push(n); });
   const short = n => n.replace(/\s*Brötchen\s*$/i, "");
+  const full = n => /baguette/i.test(n) ? n : short(n) + " Brötchen";
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
     <div class="ov">
-      <div class="box"><div class="rl">${names.map(n => `<span>${esc(short(n))} Brötchen</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
+      <div class="box"><div class="rl">${names.map(n => `<span>${esc(full(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
@@ -1155,6 +1160,14 @@ function startLive() {
   document.onvisibilitychange = () => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); };
 }
 
+async function toggleSunday() {
+  const on = !sundayOn();
+  try {
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; if (!c.sunday.items) c.sunday.items = sundayItems(); return c; }, "Knobibaguette Sonntag " + (on ? "an" : "aus") + " – " + session.name);
+    cart = {};
+    await loadData(); render();
+  } catch (e) { alert("Fehler: " + e.message); }
+}
 async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kassierer</h2>${loading("Lade …")}`;
@@ -1170,6 +1183,7 @@ async function renderKasse() {
   main.innerHTML = `
     <h2>Kassierer</h2>
     <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
+    <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
