@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-3";
+const VERSION = "26.12.20-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -344,31 +344,49 @@ async function pushDay() {
   render();
 }
 
+// Abbuchung genau einmal: Marker in u.charged verhindert Doppelabbuchung bei Wiederholung.
+async function chargeOnce(key, amount, msg) {
+  await updateJson("users.json", users => {
+    const u = users.find(x => x.github === session.github);
+    if (!u) throw new Error("Benutzer nicht gefunden.");
+    u.charged = u.charged || [];
+    if (!u.charged.includes(key)) {
+      u.balance = Math.round((u.balance - amount) * 100) / 100;
+      u.charged.push(key);
+      if (u.charged.length > 60) u.charged = u.charged.slice(-60);
+    }
+    return users;
+  }, msg);
+}
+let responding = false;
 async function respond(ok) {
+  if (responding) return;
   const e = todayFile.entries.find(x => x.user === session.github && x.status === "pushed");
   if (!e) return;
   const total = sum(e);
-
-  // Status setzen
-  await updateJson(dayPath(), day => {
-    const en = day.entries.find(x => x.user === session.github && x.status === "pushed");
-    if (en) {
-      en.status = ok ? "approved" : "declined";
-      en.total = total;
-      en.respondedAt = new Date().toISOString();
-    }
-    return day;
-  }, (ok ? "Zustimmung" : "Ablehnung") + " " + session.name);
-
-  // Bei Zustimmung: Guthaben belasten
-  if (ok) {
-    await updateJson("users.json", users => {
-      const u = users.find(x => x.github === session.github);
-      if (u) u.balance = Math.round((u.balance - total) * 100) / 100;
-      return users;
-    }, "Belastung " + eur(total) + " (" + session.name + ")");
+  const key = "day:" + dayStr() + ":" + (e.createdAt || "") + ":" + (e.pushedAt || "");
+  responding = true;
+  document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
+  try {
+    // 1. ZUERST abbuchen (mit Marker), 2. dann erst als bezahlt markieren
+    if (ok) await chargeOnce(key, total, "Belastung " + eur(total) + " (" + session.name + ")");
+    await updateJson(dayPath(), day => {
+      const en = day.entries.find(x => x.user === session.github && x.status === "pushed");
+      if (en) {
+        en.status = ok ? "approved" : "declined";
+        en.total = total;
+        en.respondedAt = new Date().toISOString();
+      }
+      return day;
+    }, (ok ? "Zustimmung" : "Ablehnung") + " " + session.name);
+  } catch (err) {
+    responding = false;
+    alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Zustimmen tippen – es wird nicht doppelt abgebucht.");
+    try { await loadData(); } catch (e2) {}
+    render();
+    return;
   }
-
+  responding = false;
   await loadData();
   render();
   if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
@@ -426,22 +444,30 @@ async function createInvoice() {
 }
 
 async function respondInvoice(id, ok) {
-  let amount = 0;
-  await updateJson("invoices.json", list => {
-    const inv = (list || []).find(x => x.id === id && x.user === session.github && x.status === "pending");
-    if (!inv) throw new Error("Rechnung nicht mehr offen.");
-    inv.status = ok ? "approved" : "declined";
-    inv.respondedAt = new Date().toISOString();
-    amount = inv.amount;
-    return list;
-  }, (ok ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + session.name);
-  if (ok) {
-    await updateJson("users.json", users => {
-      const u = users.find(x => x.github === session.github);
-      if (u) u.balance = Math.round((u.balance - amount) * 100) / 100;
-      return users;
-    }, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
+  if (responding) return;
+  const inv0 = (await loadInvoices()).find(x => x.id === id && x.user === session.github);
+  if (!inv0) { alert("Rechnung nicht gefunden."); return; }
+  const amount = inv0.amount;
+  responding = true;
+  document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
+  try {
+    if (ok) await chargeOnce("inv:" + id, amount, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
+    await updateJson("invoices.json", list => {
+      const inv = (list || []).find(x => x.id === id && x.user === session.github && x.status === "pending");
+      if (inv) {
+        inv.status = ok ? "approved" : "declined";
+        inv.respondedAt = new Date().toISOString();
+      }
+      return list;
+    }, (ok ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + session.name);
+  } catch (err) {
+    responding = false;
+    alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Bestätigen tippen – es wird nicht doppelt abgebucht.");
+    try { await loadData(); } catch (e2) {}
+    render();
+    return;
   }
+  responding = false;
   await loadData();
   render();
   if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
@@ -743,6 +769,7 @@ function renderEintragen() {
     return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
+    <div class="testbanner">Testbetrieb</div>
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${lowNotice()}
     <div class="card">
