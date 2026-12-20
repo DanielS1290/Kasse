@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-4";
+const VERSION = "26.12.20-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -358,6 +358,14 @@ async function chargeOnce(key, amount, msg) {
     return users;
   }, msg);
 }
+function showBusy(text) {
+  hideBusy();
+  const d = document.createElement("div");
+  d.id = "busy"; d.className = "modal"; d.style.zIndex = 70;
+  d.innerHTML = `<div class="sheet" style="text-align:center"><div class="card"><div class="spin"></div><div style="font-size:16px;margin-top:14px">${text}</div></div></div>`;
+  document.body.appendChild(d);
+}
+function hideBusy() { const d = document.querySelector("#busy"); if (d) d.remove(); }
 let responding = false;
 async function respond(ok) {
   if (responding) return;
@@ -367,6 +375,7 @@ async function respond(ok) {
   const key = "day:" + dayStr() + ":" + (e.createdAt || "") + ":" + (e.pushedAt || "");
   responding = true;
   document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
+  showBusy("Zahlung wird verbucht …");
   try {
     // 1. ZUERST abbuchen (mit Marker), 2. dann erst als bezahlt markieren
     if (ok) await chargeOnce(key, total, "Belastung " + eur(total) + " (" + session.name + ")");
@@ -380,7 +389,7 @@ async function respond(ok) {
       return day;
     }, (ok ? "Zustimmung" : "Ablehnung") + " " + session.name);
   } catch (err) {
-    responding = false;
+    responding = false; hideBusy();
     alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Zustimmen tippen – es wird nicht doppelt abgebucht.");
     try { await loadData(); } catch (e2) {}
     render();
@@ -388,6 +397,7 @@ async function respond(ok) {
   }
   responding = false;
   await loadData();
+  hideBusy();
   render();
   if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
 }
@@ -450,6 +460,7 @@ async function respondInvoice(id, ok) {
   const amount = inv0.amount;
   responding = true;
   document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
+  showBusy("Zahlung wird verbucht …");
   try {
     if (ok) await chargeOnce("inv:" + id, amount, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
     await updateJson("invoices.json", list => {
@@ -461,7 +472,7 @@ async function respondInvoice(id, ok) {
       return list;
     }, (ok ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + session.name);
   } catch (err) {
-    responding = false;
+    responding = false; hideBusy();
     alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Bestätigen tippen – es wird nicht doppelt abgebucht.");
     try { await loadData(); } catch (e2) {}
     render();
@@ -469,6 +480,7 @@ async function respondInvoice(id, ok) {
   }
   responding = false;
   await loadData();
+  hideBusy();
   render();
   if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
 }
