@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-1";
+const VERSION = "26.12.20-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -799,7 +799,7 @@ function renderBroetchen() {
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
     <div class="ov">
-      <div class="box"><div class="rl">${names.map(n => `<span>${esc(full(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div><div class="n">${brot}<small>Brötchen</small></div></div>
+      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(full(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">

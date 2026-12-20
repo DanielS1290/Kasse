@@ -239,3 +239,6 @@ details.ud>summary.ctr{justify-content:center}
 details.ud>summary.ctr::after{margin-left:10px}
 details.ud>summary.ctr .un{text-align:center}
 .sub{text-align:center;color:var(--mut);font-size:12px;font-weight:600;margin:12px 0 8px}
+.ov .box.bag{justify-content:center}
+.ov .box.bag .rl{font-size:19px;gap:8px 18px}
+.ov .box.bag .rl b{font-size:26px}
