@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-5";
+const VERSION = "26.12.20-6";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -64,7 +64,7 @@ async function writeJson(path, obj, message, sha) {
 }
 
 // Lesen → ändern → schreiben (mit Retry bei Konflikt)
-async function updateJson(path, mutator, message) {
+async function updateJsonRaw(path, mutator, message) {
   for (let i = 0; i < 3; i++) {
     const cur = await readJson(path);
     try {
@@ -74,6 +74,11 @@ async function updateJson(path, mutator, message) {
       if (i === 2) throw new Error("Speichern fehlgeschlagen – bitte erneut versuchen.");
     }
   }
+}
+async function updateJson(path, mutator, message) {
+  busyN++; showBusy();
+  try { return await updateJsonRaw(path, mutator, message); }
+  finally { busyN--; if (!busyN && !busyHold) hideBusy(); }
 }
 
 // ===== DATEN LADEN =====
@@ -166,6 +171,10 @@ const storedToken = () => { try { return localStorage.getItem("kasse_token") || 
 const lastName = () => { try { return localStorage.getItem("kasse_lastname") || ""; } catch (e) { return ""; } };
 
 async function login() {
+  busyN++; showBusy("Anmeldung …");
+  try { await loginInner(); } finally { busyN--; hideBusy(); }
+}
+async function loginInner() {
   const stored = storedToken();
   const token = stored || ($("#login-token") ? $("#login-token").value.trim() : "");
   const name = $("#login-name").value.trim();
@@ -358,14 +367,16 @@ async function chargeOnce(key, amount, msg) {
     return users;
   }, msg);
 }
+let busyN = 0, busyHold = false;
 function showBusy(text) {
-  hideBusy();
+  const old = document.querySelector("#busy");
+  if (old) { if (text) old.querySelector(".bt").textContent = text; return; }
   const d = document.createElement("div");
   d.id = "busy"; d.className = "modal"; d.style.zIndex = 70;
-  d.innerHTML = `<div class="sheet" style="text-align:center"><div class="card"><div class="spin"></div><div style="font-size:16px;margin-top:14px">${text}</div></div></div>`;
+  d.innerHTML = `<div class="sheet" style="text-align:center"><div class="card"><div class="spin"></div><div class="bt" style="font-size:16px;margin-top:14px">${text || "Bitte warten …"}</div></div></div>`;
   document.body.appendChild(d);
 }
-function hideBusy() { const d = document.querySelector("#busy"); if (d) d.remove(); }
+function hideBusy() { busyHold = false; if (busyN) return; const d = document.querySelector("#busy"); if (d) d.remove(); }
 let responding = false;
 async function respond(ok) {
   if (responding) return;
@@ -375,7 +386,7 @@ async function respond(ok) {
   const key = "day:" + dayStr() + ":" + (e.createdAt || "") + ":" + (e.pushedAt || "");
   responding = true;
   document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
-  showBusy("Zahlung wird verbucht …");
+  busyHold = true; showBusy("Zahlung wird verbucht …");
   try {
     // 1. ZUERST abbuchen (mit Marker), 2. dann erst als bezahlt markieren
     if (ok) await chargeOnce(key, total, "Belastung " + eur(total) + " (" + session.name + ")");
@@ -460,7 +471,7 @@ async function respondInvoice(id, ok) {
   const amount = inv0.amount;
   responding = true;
   document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
-  showBusy("Zahlung wird verbucht …");
+  busyHold = true; showBusy("Zahlung wird verbucht …");
   try {
     if (ok) await chargeOnce("inv:" + id, amount, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
     await updateJson("invoices.json", list => {
