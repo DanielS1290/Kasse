@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-2";
+const VERSION = "26.12.20-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -292,7 +292,7 @@ function pressCancel() { clearTimeout(pressT); pressT = null; }
 async function bookCart() {
   const had = new Set();
   for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) had.add(i.article);
-  const items = cartItems().filter(i => i.countOnly || i.article.startsWith("extra-") || !had.has(i.article));
+  const items = cartItems().filter(i => !config.meals.some(m => m.id === i.article) || !had.has(i.article));
   if (!items.length || booking) return;
   booking = true;
   const btn = document.querySelector("#book-btn");
