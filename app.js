@@ -11,7 +11,7 @@ const CFG = {
 };
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.20-6";
+const VERSION = "26.12.21-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -142,6 +142,7 @@ async function establishSession(token, nameInput, pin) {
   const wanted = (nameInput || "").trim().toLowerCase();
   const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
   if (!u) throw new Error("Name oder PIN falsch.");
+  if (u.role === "guest" && !(Date.parse(u.guestUntil) > Date.now())) throw new Error("Dieser Gastzugang ist abgelaufen (24 Stunden).");
   let mustChange = false;
   if (u.pin) {
     if (await hashPin(pin, u.pin.salt, u.github) !== u.pin.hash) throw new Error("Name oder PIN falsch.");
@@ -218,6 +219,7 @@ async function addItems(items, label) {
     let e = day.entries.find(x => x.user === session.github && x.status === "open");
     if (!e) {
       e = { user: session.github, name: session.name, items: [], status: "open", createdAt: new Date().toISOString() };
+      if (session.role === "guest") e.guest = true;
       day.entries.push(e);
     }
     for (const it of items) {
@@ -340,7 +342,7 @@ async function pushDay() {
   // 1. Status auf "pushed" setzen
   await updateJson(dayPath(), day => {
     (day.entries || []).forEach(e => {
-      if (e.status === "open") {
+      if (e.status === "open" && !e.guest) {
         e.status = "pushed";
         e.pushedBy = session.github;
         e.pushedAt = new Date().toISOString();
@@ -649,6 +651,7 @@ const ICON = {
   plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
   euro: "M15 18.5C12.5 18.5 10.32 17.08 9.24 15H15L16 13H8.58C8.53 12.67 8.5 12.34 8.5 12S8.53 11.33 8.58 11H15L16 9H9.24C10.32 6.92 12.5 5.5 15 5.5C16.61 5.5 18.09 6.09 19.23 7.07L21 5.3C19.41 3.87 17.3 3 15 3C11.08 3 7.76 5.5 6.5 9H3L2 11H6.06C6 11.33 6 11.66 6 12S6 12.67 6.06 13H3L2 15H6.5C7.76 18.5 11.08 21 15 21C17.31 21 19.41 20.13 21 18.7L19.22 16.93C18.09 17.91 16.62 18.5 15 18.5Z",
   list: "M7,5H21V7H7V5M7,13V11H21V13H7M4,4.5A1.5,1.5 0 0,1 5.5,6A1.5,1.5 0 0,1 4,7.5A1.5,1.5 0 0,1 2.5,6A1.5,1.5 0 0,1 4,4.5M4,10.5A1.5,1.5 0 0,1 5.5,12A1.5,1.5 0 0,1 4,13.5A1.5,1.5 0 0,1 2.5,12A1.5,1.5 0 0,1 4,10.5M7,19V17H21V19H7M4,16.5A1.5,1.5 0 0,1 5.5,18A1.5,1.5 0 0,1 4,19.5A1.5,1.5 0 0,1 2.5,18A1.5,1.5 0 0,1 4,16.5Z",
+  camera: "M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z",
   user: "M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z",
   history: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
   cash: "M3,6H21V18H3V6M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9M7,8A2,2 0 0,1 5,10V14A2,2 0 0,1 7,16H17A2,2 0 0,1 19,14V10A2,2 0 0,1 17,8H7Z",
@@ -672,11 +675,118 @@ function renderLogin() {
       <label for="login-pin">PIN (4 Ziffern)</label>
       <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
       ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
-      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">`}
+      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
+      <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen (Kamera)</button>`}
       <button class="primary" onclick="login()">Anmelden</button>
+      <button onclick="renderGuest()">Als Gast anmelden (24 Stunden)</button>
       <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Token und Anmeldung bleiben auf diesem Gerät gespeichert, bis du dich abmeldest."}</p>
       <div class="ver">Version ${VERSION}</div>
     </div>`;
+}
+
+// ----- GASTZUGANG (24 Stunden, Name + 4-stellige PIN, bezahlt wird bar beim Kassierer) -----
+function renderGuest() {
+  document.querySelector("#app").innerHTML = `
+    <div class="login">
+      <img class="logo" src="wappen.png" alt="Feuerwache 10">
+      <h1>Gastzugang</h1>
+      <div class="mut">24 Stunden gültig. Name und 4-stellige PIN selbst wählen. Bezahlt wird abends bar beim Kassierer. Schon angelegt? Gleiche Eingabe meldet dich wieder an.</div>
+      <label for="g-name">Dein Name</label>
+      <input id="g-name" placeholder="z.B. Max" autocomplete="off">
+      <label for="g-pin">PIN (4 Ziffern)</label>
+      <input id="g-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
+      ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
+      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
+      <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen (Kamera)</button>`}
+      <button class="primary" onclick="guestLogin()">Als Gast anmelden</button>
+      <button onclick="renderLogin()">Zurück</button>
+      <div class="ver">Version ${VERSION}</div>
+    </div>`;
+}
+async function guestLogin() {
+  const stored = storedToken();
+  const token = stored || ($("#login-token") ? $("#login-token").value.trim() : "");
+  const name = $("#g-name").value.trim().replace(/\s+/g, " ");
+  const pin = $("#g-pin").value.trim();
+  if (!name) return alert("Bitte Namen eingeben.");
+  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
+  if (!token) return alert("Bitte Token eingeben oder per QR-Code scannen.");
+  busyN++; showBusy("Anmeldung …");
+  try {
+    session = { token };
+    const f = await readJson("users.json");
+    if (!f) throw new Error("users.json nicht lesbar – Token prüfen.");
+    const ex = f.data.find(x => x.name.trim().toLowerCase() === name.toLowerCase());
+    if (ex && ex.role !== "guest") throw new Error("Dieser Name ist bereits vergeben. Bitte einen anderen Namen wählen.");
+    if (!ex || !(Date.parse(ex.guestUntil) > Date.now())) {
+      if (ex) throw new Error("Dieser Name war schon als Gast angelegt und ist abgelaufen. Bitte einen anderen Namen wählen.");
+      const id = "gast-" + hex(crypto.getRandomValues(new Uint8Array(4)));
+      const pinObj = await makePin(pin, id);
+      await updateJson("users.json", users => {
+        users = users || [];
+        const cut = Date.now() - 48 * 3600 * 1000;
+        users = users.filter(u => !(u.role === "guest" && Date.parse(u.guestUntil) < cut));
+        if (users.some(u => u.name.trim().toLowerCase() === name.toLowerCase())) throw new Error("Name bereits vergeben.");
+        users.push({ github: id, name, role: "guest", balance: 0, pin: pinObj, guestUntil: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
+        return users;
+      }, "Gast angelegt: " + name);
+    }
+    await establishSession(token, name, pin);
+    render();
+  } catch (e) {
+    session = null;
+    alert(e.message);
+  } finally { busyN--; hideBusy(); }
+}
+
+// ----- QR-CODE-SCANNER (Kamera) für das Zugangs-Token -----
+let scanStream = null, scanRun = false;
+function tokenFromQr(text) {
+  const m = /[#&]t=([A-Za-z0-9_\-]+)/.exec(text || "");
+  if (m) return m[1];
+  const t = (text || "").trim();
+  return /^[A-Za-z0-9_\-]{20,}$/.test(t) ? t : "";
+}
+function stopScan() {
+  scanRun = false;
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  const o = document.querySelector("#scan"); if (o) o.remove();
+}
+async function scanQr() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return alert("Die Kamera ist hier nicht verfügbar (Seite muss über https geöffnet sein).");
+  const o = document.createElement("div");
+  o.id = "scan"; o.className = "modal"; o.style.cssText = "z-index:80;bottom:0";
+  o.innerHTML = `<div class="sheet"><div class="card" style="text-align:center"><h2 style="margin-top:0">QR-Code scannen</h2><video id="scan-v" playsinline muted style="width:100%;border-radius:12px;background:#000"></video><div class="mut" id="scan-t" style="margin:10px 0">Halte die Kamera auf den QR-Code aus dem Admin-Tab.</div><button onclick="stopScan()">Abbrechen</button></div></div>`;
+  document.body.appendChild(o);
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+  } catch (e) { stopScan(); return alert("Kein Zugriff auf die Kamera. Bitte die Kamera-Berechtigung für diese Seite erlauben."); }
+  const v = document.querySelector("#scan-v");
+  v.srcObject = scanStream; await v.play().catch(() => {});
+  scanRun = true;
+  const cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
+  const tick = () => {
+    if (!scanRun) return;
+    if (v.readyState >= 2 && v.videoWidth) {
+      const k = Math.min(1, 640 / v.videoWidth);
+      cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+      cx.drawImage(v, 0, 0, cv.width, cv.height);
+      const img = cx.getImageData(0, 0, cv.width, cv.height);
+      const r = window.jsQR && jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+      if (r && r.data) {
+        const tok = tokenFromQr(r.data);
+        if (tok) {
+          try { localStorage.setItem("kasse_token", tok); } catch (e) {}
+          const guestPage = !!document.querySelector("#g-name");
+          stopScan();
+          return guestPage ? renderGuest() : renderLogin();
+        }
+        const t = document.querySelector("#scan-t"); if (t) t.textContent = "Das ist nicht der Token-QR-Code. Bitte den QR-Code aus dem Admin-Tab scannen.";
+      }
+    }
+    setTimeout(tick, 120);
+  };
+  tick();
 }
 
 function renderChangePin() {
@@ -722,9 +832,12 @@ function cancelPinChange() { session.mustChangePin = false; render(); }
 function render() {
   if (!session) return renderLogin();
   if (session.mustChangePin) return renderChangePin();
+  if (session.role === "guest" && !(Date.parse(session.user.guestUntil) > Date.now())) { alert("Dein Gastzugang ist abgelaufen."); return logout(); }
   removePopup();
   stopLive();
   lastPopupCheck = 0;
+  const isGuest = session.role === "guest";
+  if (isGuest) activeTab = "eintragen";
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -736,16 +849,17 @@ function render() {
   if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
   if (session.role === "admin") tabs.push(["admin", "Admin", "tools"]);
 
+  if (isGuest) tabs.splice(0, tabs.length, ["eintragen", "Eintragen", "plus"]);
   window._tabs = tabs.map(t => t[0]);
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10</h1></div>
-      <div class="who"><div><span class="${balClass(session.user.balance)}" style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
+      <div class="who"><div>${isGuest ? `<span class="mut" style="font-size:15px;font-weight:700">Gast</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
-    <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
+    <nav ${isGuest ? 'hidden' : ""}>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
 
   window._dir = 0;
   const renderers = {
@@ -794,7 +908,7 @@ function renderEintragen() {
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
-    ${lowNotice()}
+    ${session.role === "guest" ? `<div class="card" style="text-align:center"><b>Gast: ${esc(session.name)}</b><div class="mut">Gültig bis ${new Date(session.user.guestUntil).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr · bezahlt wird bar beim Kassierer</div><button class="sm" style="margin-top:8px" onclick="logout()">Abmelden</button></div>` : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
@@ -917,6 +1031,7 @@ async function showCreditNotice() {
 }
 let lastPopupCheck = 0;
 function checkPopups() {
+  if (session.role === "guest") return;
   if (Date.now() - lastPopupCheck < 30000) return;
   lastPopupCheck = Date.now();
   showPendingPopup();
@@ -1197,8 +1312,9 @@ async function refreshLive() {
   try {
     const t = await readJson(dayPath());
     const today = dayStr();
-    const entries = (t && t.data && t.data.entries) || [];
-    todayFile = { date: today, entries };
+    const all = (t && t.data && t.data.entries) || [];
+    const entries = all.filter(e => !e.guest);
+    todayFile = { date: today, entries: all };
     const invs = (await loadInvoices()).filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === today);
     const b2 = document.querySelector("#live-box");
     if (b2) b2.innerHTML = liveHtml(entries, invs);
@@ -1210,6 +1326,26 @@ function startLive() {
   document.onvisibilitychange = () => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); };
 }
 
+function guestCard(list) {
+  if (!list.length) return "";
+  const byUser = {};
+  list.forEach(e => { (byUser[e.user] = byUser[e.user] || { name: e.name, open: 0, paid: 0, ids: [] }); const g = byUser[e.user]; if (e.status === "approved") g.paid += sum(e); else { g.open += sum(e); g.ids.push(e.createdAt); } });
+  const rows = Object.entries(byUser).map(([id, g]) => `<div class="row"><span class="l"><b>${esc(g.name)}</b> <span class="mut">(Gast)</span></span>${g.open > 0 ? `<b>${eur(g.open)}</b><button class="sm ok" onclick="settleGuest('${esc(id)}')">Bar kassiert</button>` : `<span class="chip approved">✔ ${eur(g.paid)} bar bezahlt</span>`}</div>`).join("");
+  const total = Object.values(byUser).reduce((a, g) => a + g.open, 0);
+  return `<div class="card"><h3>Gäste – bar kassieren</h3>${rows}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}</div>`;
+}
+async function settleGuest(id) {
+  const e = (todayFile.entries || []).filter(x => x.user === id && x.guest && x.status === "open");
+  const total = e.reduce((a, x) => a + sum(x), 0);
+  if (!e.length || !confirm(e[0].name + ": " + eur(total) + " bar kassiert?")) return;
+  try {
+    await updateJson(dayPath(), day => {
+      (day.entries || []).forEach(x => { if (x.user === id && x.guest && x.status === "open") { x.status = "approved"; x.total = sum(x); x.paidCash = true; x.respondedAt = new Date().toISOString(); x.pushedBy = session.github; } });
+      return day;
+    }, "Gast bar bezahlt: " + e[0].name + " " + eur(total));
+    await loadData(); render();
+  } catch (err) { alert("Fehler: " + err.message); }
+}
 async function toggleSunday() {
   const on = !sundayOn();
   try {
@@ -1222,10 +1358,11 @@ async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kassierer</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
-  const users = usersFile ? usersFile.data : [];
+  const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest");
   window._users = users;
   const invoices = (await loadInvoices()).reverse();
-  const entries = todayFile.entries || [];
+  const entries = (todayFile.entries || []).filter(e => !e.guest);
+  const guestEntries = (todayFile.entries || []).filter(e => e.guest && e.status !== "declined");
   const openCount = entries.filter(e => e.status === "open").length;
   const [y, m, d] = dayStr().split("-");
   const byId = id => users.find(u => u.github === id);
@@ -1234,6 +1371,7 @@ async function renderKasse() {
     <h2>Kassierer</h2>
     <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    ${guestCard(guestEntries)}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
@@ -1358,7 +1496,7 @@ async function renderAdmin() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Admin</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
-  const users = usersFile ? usersFile.data : [];
+  const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest");
   window._adminUsers = users;
 
   main.innerHTML = `

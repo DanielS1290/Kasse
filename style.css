@@ -246,3 +246,4 @@ details.ud>summary.ctr .un{text-align:center}
 .spin{width:48px;height:48px;margin:6px auto 0;border:5px solid #3a3f4b;border-top-color:#3b82f6;border-radius:50%;animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 #busy{background:rgba(0,0,0,.65)}
+[hidden]{display:none!important}
