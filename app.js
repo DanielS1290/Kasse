@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-10";
+const VERSION = "26.12.21-11";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1013,6 +1013,7 @@ function renderEintragen() {
     if (!key.startsWith("m:")) return h;
     if (/kaffee/i.test(title)) return h.replace("<b>", '<img class="mug" src="tasse.png?v=5" alt="">' + "<b>");
     if (/mittag/i.test(title)) return h.replace("<b>", '<img class="mug plate" src="mittag.png?v=1" alt="">' + "<b>");
+    if (/abend/i.test(title)) return h.replace("<b>", '<img class="mug plate" src="abend.png?v=2" alt="">' + "<b>");
     return h;
   };
   const tile0 = (key, title, price, hid) => {
