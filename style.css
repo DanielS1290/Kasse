@@ -280,3 +280,4 @@ details.ud details.ud.sub-ud>summary{padding:2px 0}
 .row.one>b:not(.n){flex:0 0 auto}
 .row.one .chip,.row.one .wa{flex:0 0 auto;padding:3px 8px;font-size:12px;margin:0}
 .row.one small{white-space:nowrap}
+.opt img.mug.bag{height:44px;max-width:80%;object-fit:contain;margin-bottom:6px}

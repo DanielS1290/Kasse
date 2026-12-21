@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-16";
+const VERSION = "26.12.21-17";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1028,6 +1028,11 @@ function renderEintragen() {
   for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) done.add(i.article);
   const tile = (key, title, price, hid) => {
     const h = tile0(key, title, price, hid);
+    if (key.startsWith("b:")) {
+      if (/kr[äa]uter/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="kraeuterbutter.png?v=1" alt="">' + "<b>");
+      if (/knob|knoblauch/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="knoblauch.png?v=1" alt="">' + "<b>");
+      return h;
+    }
     if (!key.startsWith("m:")) return h;
     if (/kaffee/i.test(title)) return h.replace("<b>", '<img class="mug" src="tasse.png?v=5" alt="">' + "<b>");
     if (/mittag/i.test(title)) return h.replace("<b>", '<img class="mug plate" src="mittag.png?v=1" alt="">' + "<b>");
