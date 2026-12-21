@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-22";
+const VERSION = "26.12.21-23";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1601,7 +1601,7 @@ async function renderKasse() {
 
   main.innerHTML = `
     <h2>Kasse</h2>
-    <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     ${guestCard()}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
@@ -1633,7 +1633,6 @@ async function renderKasse() {
       </div>
       <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
       ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
-      <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
       </details>
     <details class="ud sub-ud"><summary><span class="un">Aufladen</span></summary>
     <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
@@ -1656,7 +1655,7 @@ async function renderKasse() {
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
       <div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Rechnungen</b></div>
-      ${invoices.slice(0, 5).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
+      ${invoices.slice(0, 5).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
         </details>
     <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
@@ -1665,18 +1664,18 @@ async function renderKasse() {
       <label for="cr-amt">Betrag in €</label>
       <input id="cr-amt" type="text" inputmode="numeric" placeholder="z.B. 2350 = 23,50" oninput="fmtMoney(this)">
       <label for="cr-txt">Betreff</label>
-      <input id="cr-txt" placeholder="z.B. Einkauf Edeka">
+      <input id="cr-txt" placeholder="z.B. Einkauf Netto">
       <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
       <div id="cr-list"></div>
     </details>
-    <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
+    <details class="card ud"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
   startLive();
   loadCredits().then(c => {
     const el = document.querySelector("#cr-list");
     if (el && c.some(x => x.kind !== "topup")) el.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + c.filter(x => x.kind !== "topup").slice(-5).reverse().map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
     const tl = document.querySelector("#tu-list"), tp = c.filter(x => x.kind === "topup").slice(-5).reverse();
-    if (tl && tp.length) tl.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen</b></div>` + tp.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
+    if (tl && tp.length) tl.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen</b></div>` + tp.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
   }).catch(() => {});
 }
 
