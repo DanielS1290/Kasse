@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-14";
+const VERSION = "26.12.21-15";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -539,8 +539,25 @@ async function topUp(github, amount) {
     if (u) u.balance = Math.round((u.balance + amount) * 100) / 100;
     return users;
   }, "Guthaben +" + eur(amount) + " für " + github);
+  try {
+    const u = (window._users || []).find(x => x.github === github);
+    const now = new Date().toISOString();
+    await updateJson("credits.json", list => {
+      list = Array.isArray(list) ? list : [];
+      list.push({ id: Date.now(), user: github, name: u ? u.name : github, text: "Aufladung", kind: "topup", amount, by: session.name, at: now, seenAt: now });
+      return list;
+    }, "Aufladung-Protokoll: " + (u ? u.name : github));
+  } catch (e) {}
   await loadData();
   render();
+}
+// Aufladeverlauf des eigenen Kontos (Tipp auf das Guthaben)
+async function showTopupHistory() {
+  let list = [];
+  try { list = (await loadCredits()).filter(c => c.user === session.github).reverse(); } catch (e) { return alert("Verlauf konnte nicht geladen werden: " + e.message); }
+  const fmt = iso => { const d = new Date(iso); return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" }) + " " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); };
+  const body = list.length ? `<div style="max-height:50vh;overflow:auto;text-align:left">${list.slice(0, 40).map(c => `<div class="row"><span class="l">${esc(c.kind === "topup" ? "Aufladung" : "Gutschrift: " + c.text)}<small>${fmt(c.at)}${c.by ? " · " + esc(c.by) : ""}</small></span><b class="pos">+${eur(c.amount)}</b></div>`).join("")}</div>` : "Noch keine Aufladungen oder Gutschriften.";
+  showNotice("Aufladeverlauf", body);
 }
 
 // ----- RECHNUNGEN (Kassierer stellt in Rechnung, Benutzer bestätigt) -----
@@ -1210,7 +1227,7 @@ async function renderKonto() {
 
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
+    <div class="kpi big" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben · Tippen für Aufladeverlauf</span></div>
     ${invoiceHtml}
     ${pendingHtml}
     ${invListHtml}
@@ -1218,7 +1235,7 @@ async function renderKonto() {
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Meine Handynummer</h3>
-      <div class="mut" style="margin:-6px 0 4px">Für Erinnerungen per WhatsApp vom Kassierer.</div>
+      <div class="mut" style="margin:-6px 0 8px;text-align:center">Für Erinnerungen per WhatsApp vom Kassierer.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567">
       <button class="primary" onclick="saveMyPhone()">Speichern</button>
     </div>
@@ -1260,7 +1277,7 @@ async function renderHistorie() {
     const [y, m, d] = date.split("-");
     const rows = [
       ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi"><b class="pos">Gutschrift</b>: ${esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi"><b class="pos">${c.kind === "topup" ? "Aufladung" : "Gutschrift"}</b>${c.kind === "topup" ? "" : ": " + esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(entries.reduce((a, e) => a + sum(e), 0))}</b></div>
@@ -1562,8 +1579,8 @@ async function renderKasse() {
 
   main.innerHTML = `
     <h2>Kassierer</h2>
-    <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     ${guestCard()}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
@@ -1619,14 +1636,15 @@ async function renderKasse() {
       ${[...users].sort((a, b) => (a.balance || 0) - (b.balance || 0)).map(u => `<div class="row"><span class="l">${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
       <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
     </div>
-    <h2 style="margin-top:26px">Guthaben aufladen</h2>
-    <div class="mut" style="margin:-6px 0 10px">Benutzer aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
-    ${users.map(u => `<details class="card ud">
+    <details class="card ud"><summary><span class="un">Guthaben aufladen</span></summary>
+    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
+    ${users.map(u => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
       <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
         <button class="primary" onclick="bookTopUp('${u.github}')">Buchen</button></div>
     </details>`).join("")}
+    </details>
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
   startLive();
@@ -1716,19 +1734,19 @@ async function renderAdmin() {
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
     </details>
-    <div class="card">
-      <h3>Gastzugang</h3>
+    <details class="card ud">
+      <summary><span class="un">Gastzugang</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten ${GUEST_HOURS} Stunden ab Anmeldung.</div>
       <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
       <input id="gt-tok" type="password" placeholder="github_pat_… (leer = entfernen)" autocomplete="off">
       <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
-    </div>
-    <div class="card">
-      <h3>Zugang für Kollegen (QR-Code)</h3>
+    </details>
+    <details class="card ud">
+      <summary><span class="un">Zugang für Kollegen (QR-Code)</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>
-    </div>
+    </details>
     <details class="card ud">
       <summary><span class="un">Zurücksetzen</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Löscht endgültig. Wähle, was zurückgesetzt werden soll.</div>
