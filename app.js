@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-15";
+const VERSION = "26.12.21-16";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -643,7 +643,7 @@ function groupMsg() {
   const pushed = ((todayFile && todayFile.entries) || []).filter(x => x.status === "pushed");
   const lines = pushed.map(e => `${e.name || e.user}: ${eur(sum(e))}`);
   const total = pushed.reduce((a, e) => a + sum(e), 0);
-  return `Essensliste FRW 10 – offene Beträge vom ${d}.${m}.${y}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
+  return `Essensliste FRW 10/1 – offene Beträge vom ${d}.${m}.${y}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
 }
 function sendGroup() { window.open("https://wa.me/?text=" + encodeURIComponent(groupMsg()), "_blank"); }
 async function copyGroup() {
@@ -795,7 +795,7 @@ function renderLogin() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
-      <h1>Essensliste FRW 10</h1>
+      <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <label for="login-name">Dein Name</label>
       <input id="login-name" autocomplete="username" value="${esc(lastName())}">
@@ -817,7 +817,7 @@ function renderGuest() {
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
-      <h1>Essensliste FRW 10</h1>
+      <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <div class="mut" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
       ${gt ? `<label for="g-name">Dein Name</label>
@@ -990,7 +990,7 @@ function render() {
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
     <div class="top">
-      <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10</h1></div>
+      <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10/1</h1></div>
       <div class="who"><div>${isGuest ? `<span class="mut" style="font-size:15px;font-weight:700">Gast ${esc(session.name)}</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
@@ -1011,6 +1011,7 @@ function render() {
 }
 
 function setTab(t) {
+  if (t === "historie" && activeTab !== "historie") histScope = "mine";
   activeTab = t;
   render();
   window.scrollTo(0, 0);
@@ -1107,7 +1108,7 @@ function renderBroetchen() {
   const full = n => /baguette/i.test(n) ? n : short(n) + " Brötchen";
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
-    <h2>Übersicht · ${d}.${m}.${y}</h2>
+    <h2>Übersicht&nbsp;&nbsp;·&nbsp;&nbsp;${d}.${m}.${y.slice(2)}</h2>
     ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
     <div class="ov">
       <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
@@ -1123,7 +1124,7 @@ function renderBroetchen() {
 async function shareList() {
   const { rolls, people, mittag, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
-  const text = `Essensliste FRW 10 – ${d}.${m}.${y}\n\nBrötchen:\n` +
+  const text = `Essensliste FRW 10/1 – ${d}.${m}.${y}\n\nBrötchen:\n` +
     Object.entries(rolls).map(([n, q]) => `${n}: ${q}`).join("\n") + `\nGesamt: ${brot}\n\n` +
     `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "");
   try {
@@ -1247,10 +1248,10 @@ async function renderKonto() {
 // ----- TAB: HISTORIE -----
 const hhmm = iso => { try { return iso ? new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : ""; } catch (e) { return ""; } };
 const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-let histScope = "all";
+let histScope = "mine";
 async function renderHistorie() {
   const main = document.querySelector("#main");
-  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte DG</button><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Eigene</button></div>`;
+  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Eigene</button><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte DG</button></div>`;
   main.innerHTML = `<h2>Historie</h2>${scopeBar}${loading("Lade Daten …")}`;
   const files = await listDayFiles();
   const isUser = session.role === "user" || histScope === "mine";
@@ -1494,8 +1495,9 @@ function guestCard() {
       : paid > 0 ? `<span class="chip approved">✔ ${eur(paid)} bar</span>` : `<span class="mut">nichts offen</span>`}</div>`;
   }).join("");
   const total = list.reduce((a, g) => a + gOpenSum(g), 0);
-  return `<div class="card"><h3>Gäste – bar kassieren</h3>${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}
-    ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}</div>`;
+  const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
+  return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}
+    ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
 async function settleGuest(id) {
   const g = guests.find(x => x.id === id);
@@ -1580,7 +1582,7 @@ async function renderKasse() {
   main.innerHTML = `
     <h2>Kassierer</h2>
     <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
-    <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
+    <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     ${guestCard()}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
@@ -1610,31 +1612,33 @@ async function renderKasse() {
       <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
       <label for="inv-amt">Betrag in €</label>
       <input id="inv-amt" type="text" inputmode="numeric" placeholder="z.B. 250 = 2,50" oninput="fmtMoney(this)">
-      <label for="inv-txt">Text</label>
+      <label for="inv-txt">Betreff</label>
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
     </details>
-    <details class="card ud"><summary><span class="un">Gutschrift / Verrechnen</span></summary>
+    <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
       <label for="cr-user">Benutzer</label>
       <select id="cr-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
       <label for="cr-amt">Betrag in €</label>
       <input id="cr-amt" type="text" inputmode="numeric" placeholder="z.B. 2350 = 23,50" oninput="fmtMoney(this)">
-      <label for="cr-txt">Text</label>
+      <label for="cr-txt">Betreff</label>
       <input id="cr-txt" placeholder="z.B. Einkauf Edeka">
       <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
       <div id="cr-list"></div>
     </details>
     <div class="card"><h3>Rechnungen</h3>
-      ${invoices.slice(0, 15).map(i => `<div class="row"><span class="l"><b>${esc(i.name)}</b><small>${esc(i.text)}</small>${i.status === "pending" ? waBtn(byId(i.user), `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("") || `<div class="mut">Keine Rechnungen</div>`}
+      ${invoices.slice(0, 15).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut">Keine Rechnungen</div>`}
     </div>
     <div class="card"><h3>Guthaben-Übersicht</h3>
       <div class="kpis two" style="margin:0 0 8px">
         <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
         <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
       </div>
+      <details class="ud sub-ud"><summary><span class="un">Alle Guthaben</span></summary>
       ${[...users].sort((a, b) => (a.balance || 0) - (b.balance || 0)).map(u => `<div class="row"><span class="l">${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
       <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
+      </details>
     </div>
     <details class="card ud"><summary><span class="un">Guthaben aufladen</span></summary>
     <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
@@ -1650,7 +1654,7 @@ async function renderKasse() {
   startLive();
   loadCredits().then(c => {
     const el = document.querySelector("#cr-list");
-    if (el && c.length) el.innerHTML = `<div class="mut" style="margin:16px 0 4px"><b>Letzte Gutschriften</b></div>` + c.slice(-8).reverse().map(x => `<div class="row"><span class="l"><b>${esc(x.name)}</b><small>${esc(x.text)} · ${new Date(x.at).toLocaleDateString("de-DE")}</small></span><b class="pos">+${eur(x.amount)}</b></div>`).join("");
+    if (el && c.length) el.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + c.slice(-8).reverse().map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.kind === "topup" ? "Aufladung" : x.text)} · ${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
   }).catch(() => {});
 }
 
@@ -1713,7 +1717,8 @@ async function renderAdmin() {
   main.innerHTML = `
     <h2>Admin</h2>
     <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, der <b>Start-PIN 0000</b> (beim ersten Login ändern sie sie) und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Eine vergessene PIN kannst du hier auf 0000 zurücksetzen. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
-    ${users.map((u, i) => `<details class="card ud">
+    <details class="card ud"><summary><span class="un">Benutzer</span></summary>
+    ${users.map((u, i) => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="two">
         <div><label for="name-${i}">Name (Login-Name)</label><input id="name-${i}" value="${esc(u.name)}"></div>
@@ -1726,6 +1731,7 @@ async function renderAdmin() {
       ${u.pin ? `<button onclick="resetPin(${i})">PIN auf 0000 zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </details>`).join("")}
+    </details>
     <details class="card ud">
       <summary><span class="un">Neuer Benutzer</span></summary>
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
@@ -1735,14 +1741,14 @@ async function renderAdmin() {
       <button class="primary" onclick="addUser()">Anlegen</button>
     </details>
     <details class="card ud">
-      <summary><span class="un">Gastzugang</span></summary>
+      <summary><span class="un">Gastzugang Token</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten ${GUEST_HOURS} Stunden ab Anmeldung.</div>
       <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
       <input id="gt-tok" type="password" placeholder="github_pat_… (leer = entfernen)" autocomplete="off">
       <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
     </details>
     <details class="card ud">
-      <summary><span class="un">Zugang für Kollegen (QR-Code)</span></summary>
+      <summary><span class="un">Zugang für Kollegen QR-Code</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>

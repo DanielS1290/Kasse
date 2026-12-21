@@ -274,3 +274,9 @@ select,select option,input,textarea{text-align:center;text-align-last:center}
 .ov .box:first-child .n{font-size:38px}
 details.ud.sub-ud{background:var(--card2);border-radius:16px;padding:12px 14px;margin:10px 0 0}
 details.ud details.ud.sub-ud>summary{padding:2px 0}
+.row.one{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.row.one .n{flex:0 0 auto;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.one .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut)}
+.row.one>b:not(.n){flex:0 0 auto}
+.row.one .chip,.row.one .wa{flex:0 0 auto;padding:3px 8px;font-size:12px;margin:0}
+.row.one small{white-space:nowrap}
