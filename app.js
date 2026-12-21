@@ -7,11 +7,13 @@
 const CFG = {
   owner: "DanielS1290",   // z.B. "maxmuster" – Besitzer des privaten Repos
   dataRepo: "kasse_data",           // Name deines privaten Repos
+  guestRepo: "Kasse_Gast_data",     // eigenes Repo für Gäste (eigener Gast-Token, nur Zugriff auf dieses Repo)
   api: "https://api.github.com"
 };
+const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-1";
+const VERSION = "26.12.21-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -50,13 +52,15 @@ async function gh(path, { method = "GET", body } = {}) {
   return res.status === 204 ? true : res.json();
 }
 
-async function readJson(path) {
-  const f = await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/${path}`);
+// Repo: Gäste arbeiten nur in Kasse_Gast_data, alle anderen in Kasse_data (explizit überschreibbar)
+const repoOf = () => (session && session.repo) || CFG.dataRepo;
+async function readJson(path, repo = repoOf()) {
+  const f = await gh(`/repos/${CFG.owner}/${repo}/contents/${path}`);
   return f ? { data: JSON.parse(b64d(f.content)), sha: f.sha } : null;
 }
 
-async function writeJson(path, obj, message, sha) {
-  return gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/${path}`, { method: "PUT", body: {
+async function writeJson(path, obj, message, sha, repo = repoOf()) {
+  return gh(`/repos/${CFG.owner}/${repo}/contents/${path}`, { method: "PUT", body: {
     message,
     content: b64e(JSON.stringify(obj, null, 2)),
     ...(sha ? { sha } : {})
@@ -64,20 +68,21 @@ async function writeJson(path, obj, message, sha) {
 }
 
 // Lesen → ändern → schreiben (mit Retry bei Konflikt)
-async function updateJsonRaw(path, mutator, message) {
+async function updateJsonRaw(path, mutator, message, repo = repoOf()) {
   for (let i = 0; i < 3; i++) {
-    const cur = await readJson(path);
+    const cur = await readJson(path, repo);
     try {
-      await writeJson(path, mutator(cur ? cur.data : null), message, cur ? cur.sha : undefined);
+      await writeJson(path, mutator(cur ? cur.data : null), message, cur ? cur.sha : undefined, repo);
       return;
     } catch (e) {
+      if (!/^GitHub-Fehler/.test(e.message)) throw e;   // fachlicher Fehler aus dem Mutator → direkt melden
       if (i === 2) throw new Error("Speichern fehlgeschlagen – bitte erneut versuchen.");
     }
   }
 }
-async function updateJson(path, mutator, message) {
+async function updateJson(path, mutator, message, repo) {
   busyN++; showBusy();
-  try { return await updateJsonRaw(path, mutator, message); }
+  try { return await updateJsonRaw(path, mutator, message, repo); }
   finally { busyN--; if (!busyN && !busyHold) hideBusy(); }
 }
 
@@ -106,6 +111,7 @@ async function loadData() {
   config = c && c.data && c.data.rolls && c.data.meals ? c.data : defaultConfig();
   config.snacks = config.snacks || [];
   config.drinks = config.drinks || [];
+  if (session.role === "guest") return loadGuestData();
   const t = await readJson(dayPath());
   todayFile = t ? t.data : { date: dayStr(), entries: [] };
   const u = await readJson("users.json");
@@ -113,6 +119,83 @@ async function loadData() {
     const me = u.data.find(x => x.github === session.github);
     if (me) session.user = me;
   }
+  await loadGuests();
+  guestHousekeeping();
+}
+
+// ===== GÄSTE (Repo Kasse_Gast_data: config.json = Spiegel der Artikel/Preise, guests.json = Gäste + Bestellungen) =====
+// guests.json: [{ id, name, createdAt, until, orders: [{ date, items, status: "open"|"paid", createdAt, paidAt, paidBy, logged }] }]
+let guests = [], guestRepoOk = false, guestHk = false, guestMode = false;
+const guestToken = () => { try { return localStorage.getItem("kasse_gtoken") || ""; } catch (e) { return ""; } };
+const gName = g => "Gast_" + g.name;
+const gActive = g => Date.parse(g.until) > Date.now();
+const gOpenOrders = g => (g.orders || []).filter(o => o.status === "open" && (o.items || []).length);
+const gOpenSum = g => Math.round(gOpenOrders(g).reduce((a, o) => a + sum(o), 0) * 100) / 100;
+const gBusy = g => gOpenOrders(g).length > 0 || (g.orders || []).some(o => o.status === "paid" && !o.logged);
+
+async function loadGuestData() {
+  const f = await readJson("guests.json");
+  const me = f && Array.isArray(f.data) && f.data.find(x => x.id === session.github);
+  if (!me) throw new Error("Gastzugang nicht mehr vorhanden.");
+  session.user = me;
+  session.name = me.name;
+  todayFile = { date: dayStr(), entries: (me.orders || []).filter(o => o.date === dayStr()).map(o => ({ user: me.id, name: me.name, items: o.items, status: o.status === "paid" ? "approved" : "open" })) };
+}
+
+async function loadGuests() {
+  try {
+    const f = await readJson("guests.json", CFG.guestRepo);
+    guests = f && Array.isArray(f.data) ? f.data : [];
+    guestRepoOk = true;
+  } catch (e) { guests = []; guestRepoOk = false; }
+}
+
+// Offene Gast-Bestellungen von heute (für Übersicht / Brötchenzählung beim Personal)
+const guestTodayEntries = () => guests.flatMap(g => gOpenOrders(g).filter(o => o.date === dayStr()).map(o => ({ user: g.id, name: gName(g), items: o.items, status: "open", guest: true })));
+
+// Artikel & Preise ins Gast-Repo spiegeln (nur wenn sich etwas geändert hat)
+async function syncGuestConfig() {
+  const want = JSON.parse(JSON.stringify({ breakfast: config.breakfast, rolls: config.rolls, meals: config.meals, snacks: config.snacks || [], drinks: config.drinks || [], extras: config.extras, sunday: config.sunday }));
+  const cur = await readJson("config.json", CFG.guestRepo);
+  if (cur && JSON.stringify(cur.data) === JSON.stringify(want)) return;
+  await writeJson("config.json", want, "Artikel & Preise aus Kasse übernommen", cur ? cur.sha : undefined, CFG.guestRepo);
+}
+
+// Bezahlte Gast-Bestellungen ins Kassenbuch (Kasse_data/days/<Bestelltag>.json) übernehmen – doppelt-sicher über cashKey
+async function logPaidGuests() {
+  const todo = guests.flatMap(g => (g.orders || []).filter(o => o.status === "paid" && !o.logged).map(o => ({ g, o })));
+  if (!todo.length) return;
+  const done = new Set();
+  for (const { g, o } of todo) {
+    const key = "gast:" + g.id + ":" + o.createdAt;
+    await updateJsonRaw(`days/${o.date}.json`, day => {
+      day = day || { date: o.date, entries: [] };
+      day.entries = day.entries || [];
+      if (!day.entries.some(e => e.cashKey === key))
+        day.entries.push({ user: "gast-" + g.id, name: gName(g), items: o.items, status: "approved", guest: true, paidCash: true, cashKey: key, total: sum(o), createdAt: o.createdAt, respondedAt: o.paidAt, pushedBy: o.paidBy });
+      return day;
+    }, "Gast bar bezahlt: " + gName(g) + " " + eur(sum(o)), CFG.dataRepo);
+    done.add(key);
+  }
+  await updateJsonRaw("guests.json", list => {
+    (list || []).forEach(g => (g.orders || []).forEach(o => { if (done.has("gast:" + g.id + ":" + o.createdAt)) o.logged = true; }));
+    return list;
+  }, "Gast-Zahlungen protokolliert", CFG.guestRepo);
+  await loadGuests();
+}
+
+// Einmal pro Sitzung: Preise spiegeln, Zahlungen nachprotokollieren, abgelaufene + erledigte Gäste löschen
+async function guestHousekeeping() {
+  if (guestHk || !guestRepoOk) return;
+  guestHk = true;
+  try {
+    await syncGuestConfig();
+    await logPaidGuests();
+    if (guests.some(g => !gActive(g) && !gBusy(g))) {
+      await updateJsonRaw("guests.json", list => (list || []).filter(g => gActive(g) || gBusy(g)), "Abgelaufene Gäste gelöscht", CFG.guestRepo);
+      await loadGuests();
+    }
+  } catch (e) { guestHk = false; }
 }
 
 // ===== LOGIN / LOGOUT =====
@@ -141,8 +224,7 @@ async function establishSession(token, nameInput, pin) {
   if (!PIN_RE.test(pin || "")) throw new Error("Die PIN muss aus genau 4 Ziffern bestehen.");
   const wanted = (nameInput || "").trim().toLowerCase();
   const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
-  if (!u) throw new Error("Name oder PIN falsch.");
-  if (u.role === "guest" && !(Date.parse(u.guestUntil) > Date.now())) throw new Error("Dieser Gastzugang ist abgelaufen (24 Stunden).");
+  if (!u || u.role === "guest") throw new Error("Name oder PIN falsch.");
   let mustChange = false;
   if (u.pin) {
     if (await hashPin(pin, u.pin.salt, u.github) !== u.pin.hash) throw new Error("Name oder PIN falsch.");
@@ -203,16 +285,35 @@ function forgetToken() {
 }
 
 function logout() {
+  if (session && session.role === "guest") guestMode = true;   // nächster Gast auf demselben Handy
   session = null;
   cart = {};
   popupLater = false;
   removePopup();
-  try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); } catch (e) {}
+  try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); localStorage.removeItem("kasse_guest"); } catch (e) {}
   render();
 }
 
 // ===== EINTRAGEN =====
 async function addItems(items, label) {
+  if (session.role === "guest") {
+    await updateJson("guests.json", list => {
+      const g = (list || []).find(x => x.id === session.github);
+      if (!g) throw new Error("Gastzugang nicht mehr vorhanden.");
+      if (!gActive(g)) throw new Error("Dein Gastzugang ist abgelaufen.");
+      g.orders = g.orders || [];
+      let o = g.orders.find(x => x.date === dayStr() && x.status === "open");
+      if (!o) { o = { date: dayStr(), items: [], status: "open", createdAt: new Date().toISOString() }; g.orders.push(o); }
+      for (const it of items) {
+        const ex = o.items.find(i => i.article === it.article && i.price === it.price);
+        if (ex) ex.qty += it.qty; else o.items.push({ ...it });
+      }
+      return list;
+    }, label + " – Gast " + session.name);
+    await loadData();
+    render();
+    return;
+  }
   await updateJson(dayPath(), day => {
     day = day || { date: dayStr(), entries: [] };
     day.entries = day.entries || [];
@@ -665,6 +766,7 @@ const itemRows = e => (e.items || []).map(i => `<div class="row"><span class="l"
 const loading = t => `<div class="card mut">${t}</div>`;
 
 function renderLogin() {
+  if (guestMode || (guestToken() && !storedToken())) return renderGuest();
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
@@ -678,65 +780,73 @@ function renderLogin() {
       <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
       <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen (Kamera)</button>`}
       <button class="primary" onclick="login()">Anmelden</button>
-      <button onclick="renderGuest()">Als Gast anmelden (24 Stunden)</button>
+      ${guestToken() ? `<button onclick="guestMode=true;renderGuest()">Als Gast anmelden</button>` : ""}
       <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Token und Anmeldung bleiben auf diesem Gerät gespeichert, bis du dich abmeldest."}</p>
       <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
 
-// ----- GASTZUGANG (24 Stunden, Name + 4-stellige PIN, bezahlt wird bar beim Kassierer) -----
+// ----- GASTZUGANG (26 Stunden ab Anmeldung, nur Name, eigener Gast-Token aus dem QR-Code, bezahlt wird bar beim Kassierer) -----
 function renderGuest() {
+  const gt = guestToken();
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
-      <h1>Gastzugang</h1>
-      <div class="mut">24 Stunden gültig. Name und 4-stellige PIN selbst wählen. Bezahlt wird abends bar beim Kassierer. Schon angelegt? Gleiche Eingabe meldet dich wieder an.</div>
-      <label for="g-name">Dein Name</label>
-      <input id="g-name" placeholder="z.B. Max" autocomplete="off">
-      <label for="g-pin">PIN (4 Ziffern)</label>
-      <input id="g-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
-      ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
-      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
-      <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen (Kamera)</button>`}
-      <button class="primary" onclick="guestLogin()">Als Gast anmelden</button>
-      <button onclick="renderLogin()">Zurück</button>
+      <h1>Essensliste FRW 10</h1>
+      <div class="mut"><i>Gastzugang · ${GUEST_HOURS} Stunden gültig · bezahlt wird bar beim Kassierer</i></div>
+      ${gt ? `<label for="g-name">Dein Name</label>
+      <input id="g-name" placeholder="z.B. Max" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
+      <button class="primary" onclick="guestLogin()">Anmelden</button>`
+      : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>`}
+      ${storedToken() ? `<button onclick="guestMode=false;renderLogin()">Zur Mitarbeiter-Anmeldung</button>` : ""}
       <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
 async function guestLogin() {
-  const stored = storedToken();
-  const token = stored || ($("#login-token") ? $("#login-token").value.trim() : "");
-  const name = $("#g-name").value.trim().replace(/\s+/g, " ");
-  const pin = $("#g-pin").value.trim();
+  const gt = guestToken();
+  const name = ($("#g-name") ? $("#g-name").value : "").trim().replace(/\s+/g, " ").slice(0, 30);
   if (!name) return alert("Bitte Namen eingeben.");
-  if (!PIN_RE.test(pin)) return alert("Die PIN muss aus genau 4 Ziffern bestehen.");
-  if (!token) return alert("Bitte Token eingeben oder per QR-Code scannen.");
+  if (!gt) return alert("Kein Gast-Token – bitte den QR-Code beim Kassierer scannen.");
   busyN++; showBusy("Anmeldung …");
   try {
-    session = { token };
-    const f = await readJson("users.json");
-    if (!f) throw new Error("users.json nicht lesbar – Token prüfen.");
-    const ex = f.data.find(x => x.name.trim().toLowerCase() === name.toLowerCase());
-    if (ex && ex.role !== "guest") throw new Error("Dieser Name ist bereits vergeben. Bitte einen anderen Namen wählen.");
-    if (!ex || !(Date.parse(ex.guestUntil) > Date.now())) {
-      if (ex) throw new Error("Dieser Name war schon als Gast angelegt und ist abgelaufen. Bitte einen anderen Namen wählen.");
-      const id = "gast-" + hex(crypto.getRandomValues(new Uint8Array(4)));
-      const pinObj = await makePin(pin, id);
-      await updateJson("users.json", users => {
-        users = users || [];
-        const cut = Date.now() - 48 * 3600 * 1000;
-        users = users.filter(u => !(u.role === "guest" && Date.parse(u.guestUntil) < cut));
-        if (users.some(u => u.name.trim().toLowerCase() === name.toLowerCase())) throw new Error("Name bereits vergeben.");
-        users.push({ github: id, name, role: "guest", balance: 0, pin: pinObj, guestUntil: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
-        return users;
-      }, "Gast angelegt: " + name);
-    }
-    await establishSession(token, name, pin);
+    session = { token: gt, repo: CFG.guestRepo, role: "guest" };
+    let me = null;
+    await updateJsonRaw("guests.json", list => {
+      list = Array.isArray(list) ? list : [];
+      const taken = n => list.some(g => g.name.toLowerCase() === n.toLowerCase());
+      let disp = name, k = 2;
+      while (taken(disp)) disp = `${name} (${k++})`;
+      const now = Date.now();
+      me = { id: "g" + now.toString(36) + hex(crypto.getRandomValues(new Uint8Array(3))), name: disp, createdAt: new Date(now).toISOString(), until: new Date(now + GUEST_HOURS * 3600 * 1000).toISOString(), orders: [] };
+      list.push(me);
+      return list;
+    }, "Gast angemeldet: " + name);
+    session = { token: gt, repo: CFG.guestRepo, role: "guest", github: me.id, name: me.name, user: me };
+    try { localStorage.setItem("kasse_guest", me.id); } catch (e) {}
+    activeTab = "eintragen";
+    await loadData();
     render();
   } catch (e) {
     session = null;
-    alert(e.message);
+    alert(/GitHub-Fehler (401|403)/.test(e.message) ? "Der Gast-Zugang ist ungültig. Bitte den aktuellen QR-Code beim Kassierer scannen." : e.message);
   } finally { busyN--; hideBusy(); }
+}
+// Gespeicherten Gast auf diesem Gerät wieder anmelden (falls noch gültig)
+async function restoreGuest() {
+  let id = "";
+  try { id = localStorage.getItem("kasse_guest") || ""; } catch (e) {}
+  const gt = guestToken();
+  if (!id || !gt) return false;
+  session = { token: gt, repo: CFG.guestRepo, role: "guest", github: id, name: "" };
+  try {
+    await loadData();
+    if (!gActive(session.user)) throw new Error("abgelaufen");
+    return true;
+  } catch (e) {
+    session = null;
+    try { localStorage.removeItem("kasse_guest"); } catch (x) {}
+    return false;
+  }
 }
 
 // ----- QR-CODE-SCANNER (Kamera) für das Zugangs-Token -----
@@ -832,7 +942,7 @@ function cancelPinChange() { session.mustChangePin = false; render(); }
 function render() {
   if (!session) return renderLogin();
   if (session.mustChangePin) return renderChangePin();
-  if (session.role === "guest" && !(Date.parse(session.user.guestUntil) > Date.now())) { alert("Dein Gastzugang ist abgelaufen."); return logout(); }
+  if (session.role === "guest" && !gActive(session.user)) { alert("Dein Gastzugang ist abgelaufen. Offene Beträge bitte bar beim Kassierer bezahlen."); return logout(); }
   removePopup();
   stopLive();
   lastPopupCheck = 0;
@@ -908,7 +1018,7 @@ function renderEintragen() {
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
     <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
-    ${session.role === "guest" ? `<div class="card" style="text-align:center"><b>Gast: ${esc(session.name)}</b><div class="mut">Gültig bis ${new Date(session.user.guestUntil).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr · bezahlt wird bar beim Kassierer</div><button class="sm" style="margin-top:8px" onclick="logout()">Abmelden</button></div>` : lowNotice()}
+    ${session.role === "guest" ? `<div class="card" style="text-align:center"><b>Gast: ${esc(session.name)}</b><div class="mut">Gültig bis ${new Date(session.user.until).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr · bezahlt wird bar beim Kassierer</div><button class="sm" style="margin-top:8px" onclick="logout()">Abmelden</button></div>` : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
@@ -927,7 +1037,7 @@ function dayOverview() {
   const rolls = {};
   const people = [];
   let mittag = 0, abend = 0, brot = 0;
-  for (const e of (todayFile.entries || [])) {
+  for (const e of [...(todayFile.entries || []), ...(session.role === "guest" ? [] : guestTodayEntries())]) {
     if (e.status === "declined") continue;
     const p = { name: e.name || e.user, rolls: [], mittag: 0, abend: 0, other: 0, total: sum(e) };
     for (const i of e.items) {
@@ -1244,6 +1354,7 @@ async function cfgSave() {
   try {
     await updateJson("config.json", () => out, "Artikel & Preise geändert von " + session.name);
     config = out;
+    try { await syncGuestConfig(); } catch (e) { alert("Hinweis: Preise konnten nicht ins Gast-Repo übernommen werden (" + e.message + ")."); }
     alert("Gespeichert.");
     renderKasse();
   } catch (e) { alert("Speichern fehlgeschlagen: " + e.message); }
@@ -1326,43 +1437,101 @@ function startLive() {
   document.onvisibilitychange = () => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); };
 }
 
-function guestCard(list) {
-  if (!list.length) return "";
-  const byUser = {};
-  list.forEach(e => { (byUser[e.user] = byUser[e.user] || { name: e.name, open: 0, paid: 0, ids: [] }); const g = byUser[e.user]; if (e.status === "approved") g.paid += sum(e); else { g.open += sum(e); g.ids.push(e.createdAt); } });
-  const rows = Object.entries(byUser).map(([id, g]) => `<div class="row"><span class="l"><b>${esc(g.name)}</b> <span class="mut">(Gast)</span></span>${g.open > 0 ? `<b>${eur(g.open)}</b><button class="sm ok" onclick="settleGuest('${esc(id)}')">Bar kassiert</button>` : `<span class="chip approved">✔ ${eur(g.paid)} bar bezahlt</span>`}</div>`).join("");
-  const total = Object.values(byUser).reduce((a, g) => a + g.open, 0);
-  return `<div class="card"><h3>Gäste – bar kassieren</h3>${rows}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}</div>`;
+// ----- GÄSTE beim Kassierer: offene Beträge bar kassieren, Gast-QR-Code -----
+const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+function guestCard() {
+  if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
+  const today = dayStr();
+  const list = guests.filter(g => gActive(g) || gOpenSum(g) > 0 || (g.orders || []).some(o => o.status === "paid" && (o.paidAt || "").slice(0, 10) === today));
+  const rows = list.map(g => {
+    const open = gOpenSum(g);
+    const paid = (g.orders || []).filter(o => o.status === "paid" && (o.paidAt || "").slice(0, 10) === today).reduce((a, o) => a + sum(o), 0);
+    const items = gOpenOrders(g).map(o => (o.date !== today ? o.date.split("-").reverse().slice(0, 2).join(".") + ".: " : "") + itemsText(o)).join(" · ");
+    return `<div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${gActive(g) ? "aktiv bis " + dm(g.until) : "abgelaufen"}${items ? " · " + items : ""}</small></span>${open > 0
+      ? `<b>${eur(open)}</b><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button>`
+      : paid > 0 ? `<span class="chip approved">✔ ${eur(paid)} bar</span>` : `<span class="mut">nichts offen</span>`}</div>`;
+  }).join("");
+  const total = list.reduce((a, g) => a + gOpenSum(g), 0);
+  return `<div class="card"><h3>Gäste – bar kassieren</h3>${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}
+    ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}</div>`;
 }
 async function settleGuest(id) {
-  const e = (todayFile.entries || []).filter(x => x.user === id && x.guest && x.status === "open");
-  const total = e.reduce((a, x) => a + sum(x), 0);
-  if (!e.length || !confirm(e[0].name + ": " + eur(total) + " bar kassiert?")) return;
+  const g = guests.find(x => x.id === id);
+  if (!g) return;
+  const total = gOpenSum(g);
+  if (!total || !confirm(gName(g) + ": " + eur(total) + " bar kassiert?")) return;
+  busyN++; showBusy("Zahlung wird verbucht …");
   try {
-    await updateJson(dayPath(), day => {
-      (day.entries || []).forEach(x => { if (x.user === id && x.guest && x.status === "open") { x.status = "approved"; x.total = sum(x); x.paidCash = true; x.respondedAt = new Date().toISOString(); x.pushedBy = session.github; } });
-      return day;
-    }, "Gast bar bezahlt: " + e[0].name + " " + eur(total));
-    await loadData(); render();
-  } catch (err) { alert("Fehler: " + err.message); }
+    const now = new Date().toISOString();
+    // 1. im Gast-Repo als bezahlt markieren (danach bucht der Gast in eine neue Bestellung)
+    await updateJsonRaw("guests.json", list => {
+      const x = (list || []).find(v => v.id === id);
+      if (!x) throw new Error("Gast nicht mehr vorhanden.");
+      gOpenOrders(x).forEach(o => { o.status = "paid"; o.paidAt = now; o.paidBy = session.name; o.logged = false; });
+      return list;
+    }, "Gast bar bezahlt: " + gName(g) + " " + eur(total), CFG.guestRepo);
+    // 2. im Kassenbuch Kasse_data protokollieren
+    await loadGuests();
+    await logPaidGuests();
+    await loadData();
+  } catch (err) {
+    alert("Fehler: " + err.message + "\nBeim nächsten Öffnen der App wird die Protokollierung automatisch nachgeholt.");
+  } finally { busyN--; hideBusy(); }
+  render();
+}
+let gqrTimer = null;
+function toggleGuestQr() {
+  const box = document.querySelector("#gqr-box"), btn = document.querySelector("#gqr-btn");
+  if (!box) return;
+  clearTimeout(gqrTimer);
+  if (box.innerHTML) { box.innerHTML = ""; btn.textContent = "Gast-QR-Code anzeigen"; return; }
+  try {
+    const qr = qrcode(0, "M");
+    qr.addData(appUrl() + "#g=" + window._gtok);
+    qr.make();
+    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Gast scannt mit der Handykamera, gibt seinen Namen ein und kann bestellen. Wird nach 2 Minuten ausgeblendet.</div>`;
+    const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
+    btn.textContent = "QR-Code ausblenden";
+    gqrTimer = setTimeout(() => { box.innerHTML = ""; btn.textContent = "Gast-QR-Code anzeigen"; }, 120000);
+  } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
+}
+// Gast-Token liegt in Kasse_data/guest.json (nur Kollegen mit Haupt-Token können es lesen)
+async function loadGuestTok() {
+  try { const f = await readJson("guest.json", CFG.dataRepo); window._gtok = (f && f.data && f.data.token) || ""; } catch (e) { window._gtok = ""; }
+}
+async function saveGuestTok() {
+  const t = $("#gt-tok").value.trim();
+  if (t && !/^[A-Za-z0-9_\-]{20,}$/.test(t)) return alert("Das sieht nicht wie ein gültiger Token aus.");
+  if (t) {
+    try {
+      const res = await fetch(CFG.api + `/repos/${CFG.owner}/${CFG.guestRepo}`, { headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github+json" } });
+      if (!res.ok) return alert("Mit diesem Token ist " + CFG.guestRepo + " nicht erreichbar (Fehler " + res.status + ").");
+    } catch (e) { return alert("Prüfung fehlgeschlagen: " + e.message); }
+  }
+  await updateJson("guest.json", () => ({ token: t, by: session.name, at: new Date().toISOString() }), "Gast-Token " + (t ? "geändert" : "entfernt") + " von " + session.name, CFG.dataRepo);
+  window._gtok = t;
+  alert(t ? "Gast-Token gespeichert." : "Gast-Token entfernt.");
+  render();
 }
 async function toggleSunday() {
   const on = !sundayOn();
   try {
     await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; if (!c.sunday.items) c.sunday.items = sundayItems(); return c; }, "Knobibaguette Sonntag " + (on ? "an" : "aus") + " – " + session.name);
     cart = {};
-    await loadData(); render();
+    await loadData();
+    try { await syncGuestConfig(); } catch (e) {}
+    render();
   } catch (e) { alert("Fehler: " + e.message); }
 }
 async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kassierer</h2>${loading("Lade …")}`;
+  await Promise.all([loadGuests(), loadGuestTok()]);
   const usersFile = await readJson("users.json");
   const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest");
   window._users = users;
   const invoices = (await loadInvoices()).reverse();
   const entries = (todayFile.entries || []).filter(e => !e.guest);
-  const guestEntries = (todayFile.entries || []).filter(e => e.guest && e.status !== "declined");
   const openCount = entries.filter(e => e.status === "open").length;
   const [y, m, d] = dayStr().split("-");
   const byId = id => users.find(u => u.github === id);
@@ -1371,7 +1540,7 @@ async function renderKasse() {
     <h2>Kassierer</h2>
     <div class="card"><h3>Live: Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knobibaguette Sonntag</b><div class="mut" style="font-size:13px">${sundayOn() ? "Aktiv: Brötchen ausgeblendet" : "Aus: normale Brötchen"}</div></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
-    ${guestCard(guestEntries)}
+    ${guestCard()}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
@@ -1498,6 +1667,7 @@ async function renderAdmin() {
   const usersFile = await readJson("users.json");
   const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest");
   window._adminUsers = users;
+  await loadGuestTok();
 
   main.innerHTML = `
     <h2>Admin</h2>
@@ -1523,6 +1693,13 @@ async function renderAdmin() {
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
     </details>
+    <div class="card">
+      <h3>Gastzugang</h3>
+      <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten ${GUEST_HOURS} Stunden ab Anmeldung.</div>
+      <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
+      <input id="gt-tok" type="password" placeholder="github_pat_… (leer = entfernen)" autocomplete="off">
+      <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
+    </div>
     <div class="card">
       <h3>Zugang für Kollegen (QR-Code)</h3>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
@@ -1571,7 +1748,24 @@ async function boot() {
       localStorage.setItem("kasse_token", m[1]);
       history.replaceState(null, "", location.pathname + location.search);
     }
+    // Gast-QR-Code (…/#g=GASTTOKEN): Gast-Token speichern und Gast-Anmeldung zeigen
+    const g = /[#&]g=([A-Za-z0-9_\-]+)/.exec(location.hash || "");
+    if (g) {
+      if (g[1] !== guestToken()) localStorage.removeItem("kasse_guest");
+      localStorage.setItem("kasse_gtoken", g[1]);
+      guestMode = true;
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   } catch (e) {}
+  let gid = "";
+  try { gid = localStorage.getItem("kasse_guest") || ""; } catch (e) {}
+  if (guestMode || gid) {
+    busyN++; showBusy("Anmeldung …");
+    const ok = await restoreGuest();
+    busyN--; hideBusy();
+    if (ok) { guestMode = true; return render(); }
+    if (guestMode) return render();
+  }
   const t = storedToken();
   let n = "", p = "";
   try { n = localStorage.getItem("kasse_user") || ""; p = localStorage.getItem("kasse_pin") || ""; } catch (e) {}
