@@ -247,3 +247,11 @@ details.ud>summary.ctr .un{text-align:center}
 @keyframes sp{to{transform:rotate(360deg)}}
 #busy{background:rgba(0,0,0,.65)}
 [hidden]{display:none!important}
+/* Übersicht: Brötchen-Namen/Zahlen größer */
+.ov .rl{font-size:17px;gap:6px 12px}.ov .rl b{font-size:24px}
+/* Überschriften und Dropdowns mittig */
+h1,h2,h3,.login h1,.daybar+h2{text-align:center}
+details.ud{text-align:center}
+details.ud>summary{justify-content:center}
+select,select option,input,textarea{text-align:center;text-align-last:center}
+.login label{text-align:center;display:block}

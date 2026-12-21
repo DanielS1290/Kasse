@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-3";
+const VERSION = "26.12.21-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -27,9 +27,16 @@ const $ = s => document.querySelector(s);
 const eur = n => (n ?? 0).toFixed(2).replace(".", ",") + " €";
 const b64e = s => btoa(unescape(encodeURIComponent(s)));
 const b64d = s => decodeURIComponent(escape(atob(s)));
+// 24-Stunden-Dienst: fester 21-Tage-Rhythmus (So, Mi, Sa, Di, Do, Mo, Fr), Start So 20.12.2026, Wachwechsel 07:00 Uhr
+const SHIFT_ANCHOR = Date.UTC(2026, 11, 20), SHIFT_OFFSETS = [0, 3, 6, 9, 11, 15, 19], SHIFT_CYCLE = 21, SHIFT_HOUR = 7;
 const dayStr = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  const n = new Date(Date.now() - SHIFT_HOUR * 3600 * 1000);
+  const days = Math.floor((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - SHIFT_ANCHOR) / 86400000);
+  const cyc = Math.floor(days / SHIFT_CYCLE), rest = days - cyc * SHIFT_CYCLE;
+  let off = SHIFT_OFFSETS[0];
+  for (const o of SHIFT_OFFSETS) if (o <= rest) off = o;
+  const d = new Date(SHIFT_ANCHOR + (cyc * SHIFT_CYCLE + off) * 86400000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 };
 const dayPath = () => `days/${dayStr()}.json`;
 const sum = e => (e.items || []).reduce((s, i) => s + i.price * i.qty, 0);
@@ -772,8 +779,8 @@ function renderLogin() {
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Essensliste FRW 10</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
-      <label for="login-name">Dein Name (wie vom Admin angelegt)</label>
-      <input id="login-name" placeholder="z.B. Max" autocomplete="username" value="${esc(lastName())}">
+      <label for="login-name">Dein Name</label>
+      <input id="login-name" autocomplete="username" value="${esc(lastName())}">
       <label for="login-pin">PIN (4 Ziffern)</label>
       <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
       ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
@@ -796,7 +803,7 @@ function renderGuest() {
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <div class="mut" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
       ${gt ? `<label for="g-name">Dein Name</label>
-      <input id="g-name" placeholder="z.B. Max" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
+      <input id="g-name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <button class="primary" onclick="guestLogin()">Anmelden</button>`
       : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>`}
       ${storedToken() ? `<button onclick="guestMode=false;renderLogin()">Zur Mitarbeiter-Anmeldung</button>` : ""}
@@ -1018,7 +1025,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${session.role === "guest" ? "" : "offen: "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>24H-Dienst am ${d}.${m}.${y}</span><span class="amt">${session.role === "guest" ? "" : "offen: "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${session.role === "guest" ? "" : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
@@ -1079,8 +1086,8 @@ function renderBroetchen() {
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
-      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th><th class="c bt"><span class="v">Sonstiges</span></th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td><td class="c bt">${p.other > 0.004 ? "+" + p.other.toFixed(2).replace(".", ",") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 4}" class="mut">Noch keine Einträge</td></tr>`}
+      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
+      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
@@ -1494,7 +1501,6 @@ function toggleGuestQr() {
     box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Gast scannt mit der Handykamera, gibt seinen Namen ein und kann bestellen. Wird nach 2 Minuten ausgeblendet.</div>`;
     const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
     btn.textContent = "QR-Code ausblenden";
-    gqrTimer = setTimeout(() => { box.innerHTML = ""; btn.textContent = "Gast-QR-Code anzeigen"; }, 120000);
   } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
 }
 // Gast-Token liegt in Kasse_data/guest.json (nur Kollegen mit Haupt-Token können es lesen)
@@ -1637,7 +1643,6 @@ function toggleQr() {
     box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Wird nach 60 Sekunden ausgeblendet.</div>`;
     const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
     btn.textContent = "QR-Code ausblenden";
-    qrTimer = setTimeout(() => { box.innerHTML = ""; btn.textContent = "Token als QR-Code anzeigen"; }, 60000);
   } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
 }
 
