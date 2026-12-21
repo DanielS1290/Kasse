@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-19";
+const VERSION = "26.12.21-20";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1230,13 +1230,13 @@ async function renderKonto() {
   const invoiceHtml = pendingInv.map(invoiceCard).join("");
 
   const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
-  const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
+  const invListHtml = false ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
 
 
 
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
+    <div class="kpi big" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
     ${invoiceHtml}
     ${pendingHtml}
     ${invListHtml}
@@ -1265,6 +1265,8 @@ async function renderHistorie() {
   const isUser = session.role === "user" || histScope === "mine";
   let credits = [];
   try { credits = (await loadCredits()).filter(c => !isUser || c.user === session.github); } catch (e) {}
+  let invs = [];
+  try { invs = (await loadInvoices()).filter(i => i.status !== "pending" && (!isUser || i.user === session.github)); } catch (e) {}
 
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
@@ -1278,14 +1280,19 @@ async function renderHistorie() {
     (days[k] = days[k] || { entries: [], credits: [] }).credits.push(c);
   }
 
+  for (const iv of invs) {
+    const k = isoDay(new Date(iv.respondedAt || iv.createdAt));
+    (days[k] = days[k] || { entries: [], credits: [] }).invs = (days[k].invs || []).concat(iv);
+  }
   let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
-    const { entries, credits: cr } = days[date];
-    if (!entries.length && !cr.length) continue;
+    const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
+    if (!entries.length && !cr.length && !ivs.length) continue;
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
       ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
+      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt " + eur(iv.amount) : "✘ abgelehnt"} ${hhmm(iv.respondedAt)}</span></div>` })),
       ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi"><b class="pos">${c.kind === "topup" ? "Aufladung" : "Gutschrift"}</b>${c.kind === "topup" ? "" : ": " + esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
@@ -1613,7 +1620,7 @@ async function renderKasse() {
     })()}
     ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
-      ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : `<div class="mut" style="margin-top:8px">Keine Handynummer hinterlegt – der Benutzer sieht die Rechnung beim nächsten Öffnen der App im Tab Konto.</div>`}
+      ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
     <div class="card" style="margin-top:18px"><h3>Zahlungen heute</h3>
       ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
@@ -1628,6 +1635,9 @@ async function renderKasse() {
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
     </details>
+    <details class="card ud" ${invoices.length ? "open" : ""}><summary><span class="un">Rechnungen</span></summary>
+      ${invoices.slice(0, 15).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
+    </details>
     <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
       <label for="cr-user">Benutzer</label>
@@ -1638,9 +1648,6 @@ async function renderKasse() {
       <input id="cr-txt" placeholder="z.B. Einkauf Edeka">
       <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
       <div id="cr-list"></div>
-    </details>
-    <details class="card ud" ${invoices.length ? "open" : ""}><summary><span class="un">Rechnungen</span></summary>
-      ${invoices.slice(0, 15).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
     </details>
     <div class="card"><h3>Guthaben-Übersicht</h3>
       <div class="kpis two" style="margin:0 0 8px">
@@ -1760,7 +1767,7 @@ async function renderAdmin() {
       <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
     </details>
     <details class="card ud">
-      <summary><span class="un">Zugang für Kollegen QR-Code</span></summary>
+      <summary><span class="un">Zugang für Dienstgruppe</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>

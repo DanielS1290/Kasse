@@ -287,3 +287,6 @@ details.ud>summary .ur{flex:1;text-align:center;font-size:12px;font-weight:400;c
 .row.live .l{text-align:left}
 .row.live .st{text-align:center}
 .row.live .am{text-align:right}
+details.ud>summary:has(.ur) .un{flex:1 1 0;min-width:0;text-align:left}
+details.ud>summary:has(.ur) .ur{flex:1 1 0}
+details.ud>summary:has(.ur) .ub{flex:1 1 0;text-align:right}
