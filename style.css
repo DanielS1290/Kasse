@@ -290,3 +290,18 @@ details.ud>summary .ur{flex:1;text-align:center;font-size:12px;font-weight:400;c
 details.ud>summary:has(.ur) .un{flex:1 1 0;min-width:0;text-align:left}
 details.ud>summary:has(.ur) .ur{flex:1 1 0}
 details.ud>summary:has(.ur) .ub{flex:1 1 0;text-align:right}
+.hrow .hr{display:flex;align-items:center;gap:8px;justify-self:end}
+.hrow .tm{color:var(--mut);font-size:12px}
+.ov3{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:8px;margin-bottom:14px}
+.ov3 .box{background:var(--card);border-radius:20px;padding:12px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:120px;min-width:0}
+.ov3 .rr{width:100%;display:grid;gap:6px}
+.ov3 .rr div{display:flex;justify-content:space-between;gap:8px;font-size:15px;align-items:center}
+.ov3 .rr span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov3 .rr b{font-size:20px}
+.ov3 .n{font-size:38px;font-weight:800;line-height:1;text-align:center}
+.ov3 .n small{display:block;font-size:11px;font-weight:500;color:var(--mut);margin-top:6px}
+.card .ov-t{font-size:16px}
+.card .ov-t td.nm,.card .ov-t th.nm{font-size:16px;width:27%}
+.card .ov-t td.c{font-size:18px;font-weight:600}
+.card .ov-t th .v{color:#fff;font-size:15px;font-weight:600}
+details.ud.sub-ud input,details.ud.sub-ud select{background-color:var(--bg)}

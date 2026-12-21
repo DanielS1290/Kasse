@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-21";
+const VERSION = "26.12.21-22";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1065,7 +1065,7 @@ function renderEintragen() {
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
-    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
+    <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout()">Abmelden</button>` : ""}
@@ -1107,7 +1107,7 @@ function dayOverview() {
 }
 
 function renderBroetchen() {
-  const { rolls, people, mittag, brot } = dayOverview();
+  const { rolls, people, mittag, abend, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
   const names = (sundayOn() ? sundayItems() : config.rolls).map(r => r.name);
   Object.keys(rolls).forEach(n => { if (!names.includes(n)) names.push(n); });
@@ -1118,9 +1118,10 @@ function renderBroetchen() {
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht&nbsp;&nbsp;·&nbsp;&nbsp;${d}.${m}.${y.slice(2)}</h2>
     ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
-    <div class="ov">
-      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
+    <div class="ov3">
+      <div class="box"><div class="rr">${names.map(n => `<div><span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
+      <div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
       <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
@@ -1291,9 +1292,9 @@ async function renderHistorie() {
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
-      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt" : "✘ abgelehnt"} ${hhmm(iv.respondedAt)}</span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${c.kind === "topup" ? "Aufladung" : "Gutschrift: " + esc(c.text)}</span><span class="chip approved">${hhmm(c.at)}</span></div>` }))
+      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr">${e.status === "approved" && e.respondedAt ? `<small class="tm">${hhmm(e.respondedAt)}</small>` : ""}<span class="chip ${e.status}">${statusLabel(e.status)}</span></span></div>` })),
+      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><small class="tm">${hhmm(iv.respondedAt)}</small><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt" : "✘ abgelehnt"}</span></span></div>` })),
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${c.kind === "topup" ? "Aufladung" : "Gutschrift: " + esc(c.text)}</span><span class="hr"><small class="tm">${hhmm(c.at)}</small><span class="chip approved">+ aufs Konto</span></span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>
@@ -1625,7 +1626,27 @@ async function renderKasse() {
     <div class="card" style="margin-top:18px"><h3>Zahlungen heute</h3>
       ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
     </div>
-    <details class="card ud"><summary><span class="un">Rechnung stellen</span></summary>
+    <div class="card"><h3>Guthaben</h3>
+      <div class="kpis two" style="margin:0 0 8px">
+        <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
+        <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
+      </div>
+      <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
+      ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
+      <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
+      </details>
+    <details class="ud sub-ud"><summary><span class="un">Aufladen</span></summary>
+    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
+    ${users.map(u => `<details class="ud sub-ud">
+      <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
+      <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
+      <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
+        <button class="primary" onclick="bookTopUp('${u.github}')">Buchen</button></div>
+    </details>`).join("")}
+    <div id="tu-list"></div>
+    </details>
+    </div>
+    <details class="card ud"><summary><span class="un">Rechnung</span></summary>
       <div class="mut" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
       <label for="inv-user">Benutzer</label>
       <select id="inv-user"><option value="">– wählen –</option>${users.map(u => `<option value="${esc(u.github)}">${esc(u.name)}</option>`).join("")}</select>
@@ -1647,26 +1668,6 @@ async function renderKasse() {
       <input id="cr-txt" placeholder="z.B. Einkauf Edeka">
       <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
       <div id="cr-list"></div>
-    </details>
-    <div class="card"><h3>Guthaben-Übersicht</h3>
-      <div class="kpis two" style="margin:0 0 8px">
-        <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
-        <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
-      </div>
-      <details class="ud sub-ud"><summary><span class="un">Alle Guthaben</span></summary>
-      ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
-      <button class="primary" onclick="exportBalances()">Als CSV exportieren</button>
-      </details>
-    </div>
-    <details class="card ud"><summary><span class="un">Guthaben aufladen</span></summary>
-    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Buchen“.</div>
-    ${users.map(u => `<details class="ud sub-ud">
-      <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
-      <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
-      <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
-        <button class="primary" onclick="bookTopUp('${u.github}')">Buchen</button></div>
-    </details>`).join("")}
-    <div id="tu-list"></div>
     </details>
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
