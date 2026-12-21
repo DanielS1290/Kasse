@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-18";
+const VERSION = "26.12.21-19";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -392,7 +392,7 @@ function cartItems() {
 }
 const cartTotal = () => Math.round(cartItems().reduce((a, i) => a + i.price * i.qty, 0) * 100) / 100;
 function cartAdd(key) {
-  if (key.startsWith("m:")) { if (cart[key]) delete cart[key]; else cart[key] = 1; }  // Einfachwahl: Antippen wählt an/ab
+  if (key.startsWith("m:") || key.startsWith("b:")) { if (cart[key]) delete cart[key]; else cart[key] = 1; }  // Einfachwahl: Antippen wählt an/ab
   else cart[key] = (cart[key] || 0) + 1;
   renderEintragen();
 }
@@ -1029,7 +1029,7 @@ function renderEintragen() {
   const tile = (key, title, price, hid) => {
     const h = tile0(key, title, price, hid);
     if (key.startsWith("b:")) {
-      if (/kr[äa]uter/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="kraeuterbutter.png?v=2" alt="">' + "<b>");
+      if (/kr[äa]uter/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="kraeuterbutter.png?v=3" alt="">' + "<b>");
       if (/knob|knoblauch/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="knoblauch.png?v=1" alt="">' + "<b>");
       return h;
     }
@@ -1046,7 +1046,7 @@ function renderEintragen() {
       if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
       return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
     }
-    return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${n}</span>` : ""}</button>`;
+    return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${key.startsWith("b:") ? "✔" : n}</span>` : ""}</button>`;
   };
   const sdGroup = () => {
     const sn = config.snacks || [], dr = config.drinks || [];
@@ -1466,7 +1466,7 @@ function liveHtml(entries, invs) {
       <div class="kpi"><b class="warn">${eur(wait)}</b><span>wartet</span></div>
       <div class="kpi"><b>${eur(open)}</b><span>noch offen</span></div></div>` +
     (() => {
-      const rw = r => `<div class="row"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}</span><b>${eur(r.amount)}</b>${chip(r.status)}</div>`;
+      const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}</span><b class="am">${eur(r.amount)}</b></div>`;
       const pd = rows.filter(r => r.status === "approved");
       return rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "");
     })() +
