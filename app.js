@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-20";
+const VERSION = "26.12.21-21";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -643,7 +643,7 @@ function groupMsg() {
   const pushed = ((todayFile && todayFile.entries) || []).filter(x => x.status === "pushed");
   const lines = pushed.map(e => `${e.name || e.user}: ${eur(sum(e))}`);
   const total = pushed.reduce((a, e) => a + sum(e), 0);
-  return `Essensliste FRW 10/1 – offene Beträge vom ${d}.${m}.${y}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
+  return `Essensliste FRW 10/1 – offene Beträge vom ${d}.${m}.${y.slice(2)}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
 }
 function sendGroup() { window.open("https://wa.me/?text=" + encodeURIComponent(groupMsg()), "_blank"); }
 async function copyGroup() {
@@ -1065,7 +1065,7 @@ function renderEintragen() {
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
-    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = auf 0${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
+    <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout()">Abmelden</button>` : ""}
@@ -1132,7 +1132,7 @@ function renderBroetchen() {
 async function shareList() {
   const { rolls, people, mittag, brot } = dayOverview();
   const [y, m, d] = dayStr().split("-");
-  const text = `Essensliste FRW 10/1 – ${d}.${m}.${y}\n\nBrötchen:\n` +
+  const text = `Essensliste FRW 10/1 – ${d}.${m}.${y.slice(2)}\n\nBrötchen:\n` +
     Object.entries(rolls).map(([n, q]) => `${n}: ${q}`).join("\n") + `\nGesamt: ${brot}\n\n` +
     `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "");
   try {
@@ -1292,11 +1292,11 @@ async function renderHistorie() {
     const [y, m, d] = date.split("-");
     const rows = [
       ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="chip ${e.status}">${statusLabel(e.status)}${e.status === "approved" && e.respondedAt ? " " + hhmm(e.respondedAt) : ""}</span></div>` })),
-      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt " + eur(iv.amount) : "✘ abgelehnt"} ${hhmm(iv.respondedAt)}</span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi"><b class="pos">${c.kind === "topup" ? "Aufladung" : "Gutschrift"}</b>${c.kind === "topup" ? "" : ": " + esc(c.text)}</span><span class="chip approved">+${eur(c.amount)} ${hhmm(c.at)}</span></div>` }))
+      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt" : "✘ abgelehnt"} ${hhmm(iv.respondedAt)}</span></div>` })),
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${c.kind === "topup" ? "Aufladung" : "Gutschrift: " + esc(c.text)}</span><span class="chip approved">${hhmm(c.at)}</span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
-      <div class="row" style="padding-top:0"><b>${d}.${m}.${y}</b><b>${eur(entries.reduce((a, e) => a + sum(e), 0))}</b></div>
+      <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>
       ${rows.map(r => r.html).join("")}
     </div>`;
   }
@@ -1477,7 +1477,7 @@ function liveHtml(entries, invs) {
       const pd = rows.filter(r => r.status === "approved");
       return rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "");
     })() +
-    `<div class="mut" style="margin-top:8px;font-size:12px">Stand ${new Date().toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
+    `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date().toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
 }
 async function refreshLive() {
   const box = document.querySelector("#live-box");
@@ -1634,10 +1634,9 @@ async function renderKasse() {
       <label for="inv-txt">Betreff</label>
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
-    </details>
-    <details class="card ud" ${invoices.length ? "open" : ""}><summary><span class="un">Rechnungen</span></summary>
-      ${invoices.slice(0, 15).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
-    </details>
+      <div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Rechnungen</b></div>
+      ${invoices.slice(0, 5).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
+        </details>
     <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
       <label for="cr-user">Benutzer</label>
@@ -1667,13 +1666,16 @@ async function renderKasse() {
       <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
         <button class="primary" onclick="bookTopUp('${u.github}')">Buchen</button></div>
     </details>`).join("")}
+    <div id="tu-list"></div>
     </details>
     <details class="card ud" style="margin-top:26px"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   cfgInit(); cfgRefresh();
   startLive();
   loadCredits().then(c => {
     const el = document.querySelector("#cr-list");
-    if (el && c.length) el.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + c.slice(-8).reverse().map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.kind === "topup" ? "Aufladung" : x.text)} · ${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
+    if (el && c.some(x => x.kind !== "topup")) el.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + c.filter(x => x.kind !== "topup").slice(-5).reverse().map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
+    const tl = document.querySelector("#tu-list"), tp = c.filter(x => x.kind === "topup").slice(-5).reverse();
+    if (tl && tp.length) tl.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen</b></div>` + tp.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
   }).catch(() => {});
 }
 
@@ -1750,14 +1752,14 @@ async function renderAdmin() {
       ${u.pin ? `<button onclick="resetPin(${i})">PIN auf 0000 zurücksetzen</button>` : ""}
       ${u.github === session.github ? "" : `<button class="bad" onclick="deleteUser(${i})">Benutzer löschen</button>`}
     </details>`).join("")}
-    </details>
-    <details class="card ud">
+    <details class="ud sub-ud">
       <summary><span class="un">Neuer Benutzer</span></summary>
       <label for="nu-name">Name (zugleich Login-Name)</label><input id="nu-name">
       <label for="nu-role">Rolle</label>
       <select id="nu-role"><option value="user">Benutzer</option><option value="kassenwart">Kassierer</option><option value="admin">Admin</option></select>
       <div class="mut" style="margin-top:12px">Neue Benutzer starten mit der PIN 0000 und vergeben beim ersten Login ihre eigene.</div>
       <button class="primary" onclick="addUser()">Anlegen</button>
+    </details>
     </details>
     <details class="card ud">
       <summary><span class="un">Gastzugang Token</span></summary>
