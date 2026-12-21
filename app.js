@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-2";
+const VERSION = "26.12.21-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -793,7 +793,8 @@ function renderGuest() {
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Essensliste FRW 10</h1>
-      <div class="mut"><i>Gastzugang · ${GUEST_HOURS} Stunden gültig · bezahlt wird bar beim Kassierer</i></div>
+      <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
+      <div class="mut" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
       ${gt ? `<label for="g-name">Dein Name</label>
       <input id="g-name" placeholder="z.B. Max" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <button class="primary" onclick="guestLogin()">Anmelden</button>`
@@ -965,7 +966,7 @@ function render() {
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10</h1></div>
-      <div class="who"><div>${isGuest ? `<span class="mut" style="font-size:15px;font-weight:700">Gast</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
+      <div class="who"><div>${isGuest ? `<span class="mut" style="font-size:15px;font-weight:700">Gast ${esc(session.name)}</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
@@ -1017,8 +1018,8 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">offen: ${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
-    ${session.role === "guest" ? `<div class="card" style="text-align:center"><b>Gast: ${esc(session.name)}</b><div class="mut">Gültig bis ${new Date(session.user.until).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr · bezahlt wird bar beim Kassierer</div><button class="sm" style="margin-top:8px" onclick="logout()">Abmelden</button></div>` : lowNotice()}
+    <div class="daybar"><span>Dienst am ${d}.${m}.${y}</span><span class="amt">${session.role === "guest" ? "" : "offen: "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    ${session.role === "guest" ? "" : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
@@ -1028,6 +1029,7 @@ function renderEintragen() {
     <div class="mut" style="text-align:center;margin:0 0 8px">Tippen = +1 · lange drücken = auf 0${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
+      ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout()">Abmelden</button>` : ""}
     </div>`;
   checkPopups();
 }
