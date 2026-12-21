@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-24";
+const VERSION = "26.12.21-25";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -768,7 +768,7 @@ const balClass = b => (b ?? 0) < 0 ? "neg" : (b ?? 0) < lowLimit() ? "warn" : "p
 const lowNotice = () => {
   const b = session.user.balance ?? 0;
   if (b >= lowLimit()) return "";
-  return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite!" : "Du bist fast pleite!"}</b><div style="margin-top:2px">Kontostand: <b>${eur(b)}</b></div><div class="mut" style="margin-top:2px">Bitte beim Kassierer aufladen.</div></div>`;
+  return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite!" : "Du bist fast pleite!"}</b><div style="margin-top:2px">Kontostand: <b>${eur(b)}</b></div><div class="mut" style="margin-top:2px">Bitte beim Kassierer aufladen</div></div>`;
 };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
@@ -1167,7 +1167,7 @@ function pickUser(id) {
   const div = document.createElement("div");
   div.id = "notice"; div.className = "modal"; div.style.zIndex = 60;
   div.onclick = e => { if (e.target === div) div.remove(); };
-  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0;text-align:center">Benutzer wählen</h2>${(window._users || []).map(u => `<button class="pk" data-g="${esc(u.github)}" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}<button class="bad" onclick="document.querySelector('#notice').remove()">Abbrechen</button></div></div>`;
+  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0;text-align:center">Benutzer wählen</h2><div class="pkg">${(window._users || []).map(u => `<button class="pk" data-g="${esc(u.github)}" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div><button class="bad" onclick="document.querySelector('#notice').remove()">Abbrechen</button></div></div>`;
   div.querySelectorAll(".pk").forEach(b => b.onclick = () => { document.getElementById(id).value = b.dataset.g; document.getElementById(id + "-b").textContent = b.dataset.n; div.remove(); });
   document.body.appendChild(div);
 }

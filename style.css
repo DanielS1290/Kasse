@@ -308,3 +308,6 @@ details.ud.sub-ud input,details.ud.sub-ud select{background-color:var(--bg)}
 .pickbtn{text-align:center;background:var(--card2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.5l5.5 5.5 5.5-5.5' fill='none' stroke='%239a9ca4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 18px center;padding-right:44px}
 .pk{margin:0 0 8px;background:var(--card2);font-weight:600}
 .seg.four button{padding:10px 4px;font-size:14px}
+.pickbtn{padding-left:44px}
+.pkg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.pkg .pk{margin:0;padding:12px 6px}
