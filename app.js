@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-13";
+const VERSION = "26.12.21-14";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1091,7 +1091,7 @@ function renderBroetchen() {
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
-    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Alle zusammen</h3>`}
+    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
     <div class="ov">
       <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
@@ -1188,8 +1188,9 @@ function myEntriesHtml() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   return my.length ? my.map(e => `
     <div class="card">
-      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
+      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
       ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
+      <div class="row sum" style="border-top:1px solid #fff;border-bottom:0"><span class="l"><b>Summe</b></span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm" style="visibility:hidden" tabindex="-1">−1</button>` : ""}</div>
     </div>`).join("") : `<div class="card mut">Noch nichts bestellt.</div>`;
 }
 async function renderKonto() {
@@ -1232,7 +1233,7 @@ const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2,
 let histScope = "all";
 async function renderHistorie() {
   const main = document.querySelector("#main");
-  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte Historie</button><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Nur meine</button></div>`;
+  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte DG</button><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Eigene</button></div>`;
   main.innerHTML = `<h2>Historie</h2>${scopeBar}${loading("Lade Daten …")}`;
   const files = await listDayFiles();
   const isUser = session.role === "user" || histScope === "mine";
