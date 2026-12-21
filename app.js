@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-4";
+const VERSION = "26.12.21-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -27,8 +27,8 @@ const $ = s => document.querySelector(s);
 const eur = n => (n ?? 0).toFixed(2).replace(".", ",") + " €";
 const b64e = s => btoa(unescape(encodeURIComponent(s)));
 const b64d = s => decodeURIComponent(escape(atob(s)));
-// 24-Stunden-Dienst: fester 21-Tage-Rhythmus (So, Mi, Sa, Di, Do, Mo, Fr), Start So 20.12.2026, Wachwechsel 07:00 Uhr
-const SHIFT_ANCHOR = Date.UTC(2026, 11, 20), SHIFT_OFFSETS = [0, 3, 6, 9, 11, 15, 19], SHIFT_CYCLE = 21, SHIFT_HOUR = 7;
+// 24-Stunden-Dienst: fester 21-Tage-Rhythmus (So, Mi, Sa, Di, Do, Mo, Fr), Start So 20.12.2026, Wachwechsel 06:00 Uhr
+const SHIFT_ANCHOR = Date.UTC(2026, 11, 20), SHIFT_OFFSETS = [0, 3, 6, 9, 11, 15, 19], SHIFT_CYCLE = 21, SHIFT_HOUR = 6;
 const dayStr = () => {
   const n = new Date(Date.now() - SHIFT_HOUR * 3600 * 1000);
   const days = Math.floor((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - SHIFT_ANCHOR) / 86400000);
