@@ -260,3 +260,13 @@ select,select option,input,textarea{text-align:center;text-align-last:center}
 .daybar .amt{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .opt img.mug{height:37px;margin-bottom:4px}
 .opt img.mug.plate{height:36px}
+.ov{grid-template-columns:minmax(0,1fr) 108px}
+.ov .rl{grid-template-columns:1fr auto;column-gap:18px}
+.ov .box:first-child{padding-left:18px;padding-right:12px}
+.ov .box:last-child{padding:14px 6px;min-width:0}
+.ov .box:last-child .n small{font-size:11px}
+.seg{display:flex;gap:8px;margin:0 0 14px}
+.seg button{flex:1;margin:0;padding:10px 6px;background:var(--card2);color:var(--mut);font-weight:600}
+.seg button.on{background:var(--blue);color:#fff}
+.ov .rl{font-size:19px;gap:8px 16px}.ov .rl b{font-size:26px}
+.ov{grid-template-columns:minmax(0,1fr) 104px}

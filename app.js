@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-11";
+const VERSION = "26.12.21-12";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1034,7 +1034,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>24H-Dienst am ${d}.${m}.${y.slice(2)}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>24er am ${d}.${m}.${y.slice(2)}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${session.role === "guest" ? "" : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
@@ -1091,12 +1091,12 @@ function renderBroetchen() {
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
     <div class="ov">
-      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(full(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
+      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(short(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
       <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut">Noch keine Einträge</td></tr>`}
+      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
@@ -1225,11 +1225,13 @@ async function renderKonto() {
 // ----- TAB: HISTORIE -----
 const hhmm = iso => { try { return iso ? new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : ""; } catch (e) { return ""; } };
 const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+let histScope = "all";
 async function renderHistorie() {
   const main = document.querySelector("#main");
-  main.innerHTML = `<h2>Historie</h2>${loading("Lade Daten …")}`;
+  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte Historie</button><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Nur meine</button></div>`;
+  main.innerHTML = `<h2>Historie</h2>${scopeBar}${loading("Lade Daten …")}`;
   const files = await listDayFiles();
-  const isUser = session.role === "user";
+  const isUser = session.role === "user" || histScope === "mine";
   let credits = [];
   try { credits = (await loadCredits()).filter(c => !isUser || c.user === session.github); } catch (e) {}
 
@@ -1245,7 +1247,7 @@ async function renderHistorie() {
     (days[k] = days[k] || { entries: [], credits: [] }).credits.push(c);
   }
 
-  let html = `<h2>Historie</h2>`, any = false;
+  let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date];
     if (!entries.length && !cr.length) continue;
