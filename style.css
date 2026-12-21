@@ -270,3 +270,5 @@ select,select option,input,textarea{text-align:center;text-align-last:center}
 .seg button.on{background:var(--blue);color:#fff}
 .ov .rl{font-size:19px;gap:8px 16px}.ov .rl b{font-size:26px}
 .ov{grid-template-columns:minmax(0,1fr) 104px}
+.ov .rl{font-size:16px;gap:7px 12px}.ov .rl b{font-size:22px}
+.ov .box:first-child .n{font-size:38px}

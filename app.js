@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-12";
+const VERSION = "26.12.21-13";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1086,12 +1086,14 @@ function renderBroetchen() {
   const names = (sundayOn() ? sundayItems() : config.rolls).map(r => r.name);
   Object.keys(rolls).forEach(n => { if (!names.includes(n)) names.push(n); });
   const short = n => n.replace(/\s*Brötchen\s*$/i, "");
+  const lbl = n => /baguette/i.test(n) ? n : (/es\s+Brötchen\s*$/i.test(n) ? n : n.replace(/\s*Brötchen\s*$/i, "brötchen"));
   const full = n => /baguette/i.test(n) ? n : short(n) + " Brötchen";
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht · ${d}.${m}.${y}</h2>
+    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Alle zusammen</h3>`}
     <div class="ov">
-      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(short(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
+      <div class="box${sundayOn() ? " bag" : ""}"><div class="rl">${names.map(n => `<span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b>`).join("")}</div>${sundayOn() ? "" : `<div class="n">${brot}<small>Brötchen</small></div>`}</div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
@@ -1182,6 +1184,14 @@ async function showPendingPopup() {
   document.body.appendChild(div);
 }
 
+function myEntriesHtml() {
+  const my = (todayFile.entries || []).filter(e => e.user === session.github);
+  return my.length ? my.map(e => `
+    <div class="card">
+      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
+      ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
+    </div>`).join("") : `<div class="card mut">Noch nichts bestellt.</div>`;
+}
 async function renderKonto() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   const pending = my.find(e => e.status === "pushed");
@@ -1195,19 +1205,13 @@ async function renderKonto() {
   const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
   const invListHtml = doneInv.length ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
 
-  const entriesHtml = my.length ? my.map(e => `
-    <div class="card">
-      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
-      ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
-    </div>`).join("") : `<div class="card mut">Heute noch nichts eingetragen.</div>`;
+
 
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
     <div class="kpi big"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
     ${invoiceHtml}
     ${pendingHtml}
-    <h2 style="margin-top:26px">Heute</h2>
-    ${entriesHtml}
     ${invListHtml}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
