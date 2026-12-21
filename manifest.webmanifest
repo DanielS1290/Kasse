@@ -1,6 +1,6 @@
 {
-  "name": "Essensliste FRW 10",
-  "short_name": "Essensliste FRW 10",
+  "name": "Essensliste",
+  "short_name": "Essensliste",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
