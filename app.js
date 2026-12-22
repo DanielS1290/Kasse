@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-10";
+const VERSION = "26.12.22-11";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -383,6 +383,33 @@ function setGuest(me) {
 }
 
 
+// Tagesabschluss: Gäste mit offenem Betrag zum Bezahlen auffordern (Meldung in der Gast-Ansicht, je Aufforderung einmal bis OK)
+const uncalledGuests = () => guests.filter(g => gOpenOrders(g).some(o => !o.payCallAt));
+async function callGuestsToPay() {
+  if (!guests.some(g => gOpenOrders(g).length)) return;
+  const now = new Date().toISOString();
+  guests = await updateJson("guests.json", list => {
+    const o = (list || []).flatMap(gOpenOrders);
+    if (!o.length || o.every(x => x.payCallAt === now)) return SKIP;
+    o.forEach(x => { x.payCallAt = now; });
+    return list;
+  }, "Gäste zum Bezahlen aufgefordert von " + session.name, CFG.guestRepo) || [];
+}
+let payCallSeen = "";
+function ackPayCall(key) { payCallSeen = key; try { localStorage.setItem("kasse_paycall", key); } catch (e) {} }
+function closePayCall() { const n = document.querySelector("#notice.paycall"); if (n) n.remove(); return !!n; }
+function showPayCall() {
+  const at = gOpenOrders(session.user).map(o => o.payCallAt || "").sort().pop();
+  if (!at) { if (closePayCall()) render(); return; }   // inzwischen kassiert: Meldung weg, "bezahlt" zeigen
+  if (document.querySelector("#notice")) return;
+  const key = session.github + ":" + at;
+  let seen = payCallSeen;
+  try { seen = localStorage.getItem("kasse_paycall") || seen; } catch (e) {}
+  if (seen === key) return;
+  showNotice("Bitte bezahlen", `Suchen Sie den Kassierer zum Bezahlen auf.<br><br>Offener Betrag: <b>${eur(gOpenSum(session.user))}</b>`, `ackPayCall('${esc(key)}');`);
+  document.querySelector("#notice").classList.add("paycall");
+}
+
 async function loadGuests(strict) {
   try {
     const f = await readJson("guests.json", CFG.guestRepo);
@@ -535,6 +562,7 @@ function logout(ask) {
   if (ask && session && session.role === "guest" && gOpenSum(session.user) > 0 && !confirm("Du hast noch " + eur(gOpenSum(session.user)) + " offen. Bitte bar beim Kassierer bezahlen.\nJetzt abmelden?")) return;
   if (ask && obWait().length && !confirm("Eine Buchung ist noch nicht bestätigt (keine Verbindung). Sie wird erst nachgeholt, wenn die App auf diesem Gerät wieder geöffnet und angemeldet ist.\nTrotzdem abmelden?")) return;
   if (session && session.role === "guest") guestMode = true;   // nächster Gast auf demselben Handy
+  closePayCall();
   session = null;
   cart = {};
   popupLater.clear();
@@ -580,6 +608,7 @@ function addToGuest(list, op) {
   let o = day.find(x => x.status === "open");
   if (!o) { o = { date: op.date, items: [], status: "open", createdAt: new Date().toISOString() }; g.orders.push(o); }
   mergeItems(o, items, op);
+  delete o.payCallAt;   // neu gebucht → beim nächsten Tagesabschluss wieder auffordern
   return list;
 }
 
@@ -700,9 +729,10 @@ async function pushDay() {
     busyN++; showBusy("Wird geprüft …");
     try { await loadData(); } finally { busyN--; hideBusy(); }   // neueste Buchungen, auch aus früheren Diensten
     const list = openList();
-    if (!list.length) throw bizErr("Es ist nichts offen.");
+    const gs = guests.filter(g => gOpenOrders(g).length), gt = gs.length ? `${gs.length} ${gs.length === 1 ? "Gast wird" : "Gäste werden"} zum Bezahlen aufgefordert (${eur(gs.reduce((a, g) => a + gOpenSum(g), 0))}).` : "";
+    if (!list.length && !gs.length) throw bizErr("Es ist nichts offen.");
     const old = list.filter(x => x.date !== todayFile.date);
-    if (!confirm(`Tagesabschluss für ${list.length} offene ${list.length === 1 ? "Buchung" : "Buchungen"} über ${eur(list.reduce((a, x) => a + sum(x.e), 0))}?` + (old.length ? `\nDavon ${old.length} aus früheren Diensten.` : "") + "\nDanach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
+    if (!confirm(!list.length ? gt : `Tagesabschluss für ${list.length} offene ${list.length === 1 ? "Buchung" : "Buchungen"} über ${eur(list.reduce((a, x) => a + sum(x.e), 0))}?` + (old.length ? `\nDavon ${old.length} aus früheren Diensten.` : "") + (gt ? "\n" + gt : "") + "\nDanach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
     window._sent = {};
     for (const date of [...new Set(list.map(x => x.date))]) {
       setDay(date, await updateJson(`days/${date}.json`, day => {
@@ -712,6 +742,8 @@ async function pushDay() {
         return day;
       }, "Tagesabschluss gepusht von " + session.name));
     }
+    try { await callGuestsToPay(); }
+    catch (e) { alert("Die Gäste konnten nicht benachrichtigt werden: " + e.message); }
   });
 }
 
@@ -808,8 +840,8 @@ async function bookTopUp(github, out) {
 async function topUp(github, amount) {
   if (!amount || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
   const u = userBy(github), name = u ? u.name : github, out = amount < 0, now = new Date().toISOString();
-  const rec = { id: newId(), user: github, name, text: out ? "Auszahlung" : "Aufladung", kind: out ? "payout" : "topup", amount, by: session.name, at: now, ...(out ? {} : { seenAt: now }) };
-  await moveMoney(rec, out ? "Auszahlung " + eur(-amount) + " an " + name : "Guthaben +" + eur(amount) + " für " + name, out ? "Ausgezahlt" : "Aufgeladen");
+  const rec = { id: newId(), user: github, name, text: out ? "Abzug" : "Aufladung", kind: out ? "payout" : "topup", amount, by: session.name, at: now, ...(out ? {} : { seenAt: now }) };
+  await moveMoney(rec, out ? "Abzug " + eur(-amount) + " bei " + name : "Guthaben +" + eur(amount) + " für " + name, out ? "Abgezogen" : "Aufgeladen");
 }
 // Geldbewegung auf einem Konto; bei Verbindungsabbruch wird sie automatisch genau einmal nachgeholt
 async function moveMoney(rec, msg, title) {
@@ -833,7 +865,7 @@ const logCredits = recs => updateJsonRaw("credits.json", list => {
   list.push(...add);
   return list;
 }, "Protokoll: " + recs.map(r => r.text + " " + r.name).join(", "), CFG.dataRepo);
-const crText = c => c.kind === "topup" ? "Aufladung" : c.kind === "payout" ? "Auszahlung" : "Gutschrift: " + c.text;
+const crText = c => c.kind === "topup" ? "Aufladung" : c.kind === "payout" ? "Abzug" : "Gutschrift: " + c.text;
 const crAmt = c => (c.amount < 0 ? "−" : "+") + eur(Math.abs(c.amount));
 // Aufladeverlauf des eigenen Kontos (Tipp auf das Guthaben)
 async function showTopupHistory() {
@@ -1025,7 +1057,7 @@ async function deleteUser(i) {
     const id = target.github, u = userBy(id), bal = r2((u && u.balance) || 0);
     const open = r2(listBy(e => e.user === id && unresolved(e)).reduce((a, x) => a + sum(x.e), 0) + allInv.filter(v => v.user === id && (v.status === "pending" || (v.status === "declined" && !v.resolved))).reduce((a, v) => a + v.amount, 0));
     if (open > 0) throw bizErr(target.name + " hat noch " + eur(open) + " offen. Bitte erst im Tab Kasse klären, dann löschen.");
-    if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Aufladen → Auszahlen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
+    if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Aufladen / Abziehen → Abziehen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
     await updateJson("users.json", users => users.filter(x => x.github !== id), "Benutzer gelöscht: " + target.name + " (Guthaben " + eur(bal) + ")");
     allUsers = allUsers.filter(x => x.github !== id);
   });
@@ -1552,7 +1584,7 @@ async function showCreditNotice() {
 }
 let lastPopupCheck = 0;
 function checkPopups() {
-  if (session.role === "guest") return;
+  if (session.role === "guest") return showPayCall();
   if (Date.now() - lastPopupCheck < 30000) return;
   lastPopupCheck = Date.now();
   showPendingPopup();
@@ -1649,7 +1681,7 @@ async function renderHistorie() {
     const rows = [
       ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${e.status === "pushed" ? "wartet" : statusLabel(e.status)}</span>${e.resolved ? `<small class="tm">${resLabel(e.resolved)}</small>` : ""}${e.status === "approved" && e.respondedAt ? `<small class="tm">${hhmm(e.respondedAt)}</small>` : ""}</span></div>` })),
       ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><span class="chip ${iv.status}">${statusLabel(iv.status)}</span><small class="tm">${iv.resolved ? resLabel(iv.resolved) : hhmm(iv.respondedAt)}</small></span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${esc(crText(c))}</span><span class="hr"><span class="chip ${c.amount < 0 ? "declined" : "approved"}">${c.amount < 0 ? "− vom Konto" : "+ aufs Konto"}</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${esc(crText(c))}</span><span class="hr"><span class="chip ${c.amount < 0 ? "declined" : "approved"}">${crAmt(c)}</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>
@@ -1820,7 +1852,7 @@ function liveHtml() {
     rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud" ${openG.pd ? "open" : ""} ontoggle="openG.pd=this.open"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "") +
     `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date(lastLoad || Date.now()).toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
 }
-const pushHtml = () => { const n = openList().length; return `<button class="primary" style="margin-top:0" ${n ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${n} offen)</button>`; };
+const pushHtml = () => { const n = openList().length + uncalledGuests().length; return `<button class="primary" style="margin-top:0" ${n ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${n} offen)</button>`; };
 function waHtml() {
   const pushed = pushedList(), today = todayFile.date;
   if (!pushed.length) return "";
@@ -1848,7 +1880,7 @@ function updateKasse() {
   updateBadge();
 }
 
-// ----- BARKASSE: Soll-Bestand = letzte Zählung + Aufladungen + Gäste bar − Auszahlungen ± Entnahmen/Einlagen (cash.json) -----
+// ----- BARKASSE: Soll-Bestand = letzte Zählung + Aufladungen + Gäste bar − Abzüge ± Entnahmen/Einlagen (cash.json) -----
 let cashList = [], creditList = [];
 const cashLoad = async () => { const [f, c] = await Promise.all([readJson("cash.json"), loadCredits()]); cashList = f && Array.isArray(f.data) ? f.data : []; creditList = c; };
 function cashState() {
@@ -1866,7 +1898,7 @@ function cashKpi() {
   if (!c) return `<div class="mut" style="margin:6px 0">Noch nicht gezählt. Bargeld zählen und eintragen, ab dann rechnet die App den Soll-Bestand mit.</div>`;
   const row = (t, n) => n ? `<div class="row"><span class="l">${t}</span><b class="${n < 0 ? "neg" : "pos"}">${sg(n)}</b></div>` : "";
   return `<div class="kpi" style="background:none;padding:8px"><b>${eur(c.soll)}</b><span>müssten in der Kasse sein</span></div>
-    <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Auszahlungen", c.out)}${row("Entnahmen / Einlagen", c.move)}`;
+    <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Abzüge", c.out)}${row("Entnahmen / Einlagen", c.move)}`;
 }
 const cashHtml = () => `<details class="card ud"><summary><span class="un">Barkasse</span></summary><div id="cash-kpi">${cashKpi()}</div>
       <label for="ca-amt">Gezählter Bestand in €</label>
@@ -2032,13 +2064,13 @@ async function renderKasse() {
       <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
       ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
       </details>
-    <details class="ud sub-ud"><summary><span class="un">Aufladen / Auszahlen</span></summary>
-    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“. „Auszahlen“ auch zum Korrigieren, wenn zu viel aufgeladen wurde.</div>
+    <details class="ud sub-ud"><summary><span class="un">Aufladen / Abziehen</span></summary>
+    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“. „Abziehen“, wenn Guthaben bar ausgezahlt oder zu viel aufgeladen wurde.</div>
     ${users.map(u => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
       <div class="eig duo"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="z.B. 2000 = 20,00" oninput="fmtMoney(this)">
-        <button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button><button onclick="bookTopUp('${u.github}', true)">Auszahlen</button></div>
+        <button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button><button onclick="bookTopUp('${u.github}', true)">Abziehen</button></div>
     </details>`).join("")}
     <div id="tu-list"></div>
     </details>
@@ -2074,7 +2106,7 @@ async function renderKasse() {
   const cr = creditList.filter(x => x.kind !== "topup" && x.kind !== "payout").slice(-5).reverse(), tp = creditList.filter(x => x.kind === "topup" || x.kind === "payout").slice(-5).reverse();
   const day = iso => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
   if (cr.length) $("#cr-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + cr.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${day(x.at)}</small><b>${eur(x.amount)}</b></div>`).join("");
-  if (tp.length) $("#tu-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen und Auszahlungen</b></div>` + tp.map(x => `<div class="row one tu"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${day(x.at)}</small><b class="${x.amount < 0 ? "neg" : "pos"}">${crAmt(x)}</b></div>`).join("");
+  if (tp.length) $("#tu-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen und Abzüge</b></div>` + tp.map(x => `<div class="row one tu"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${day(x.at)}</small><b class="${x.amount < 0 ? "neg" : "pos"}">${crAmt(x)}</b></div>`).join("");
 }
 
 function exportBalances() {

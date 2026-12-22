@@ -347,3 +347,5 @@ nav .nb[hidden]{display:none}
 #cash-kpi .row .l{text-align:left}
 .hrow .hi{min-width:0;overflow-wrap:anywhere}
 .hrow:not(.own) .hr{flex-direction:column;align-items:flex-end;gap:2px}
+/* Übersicht Dienstgruppe: dickere Trennlinien vor Mittag und vor Abend */
+.ov-t th.mt,.ov-t td.mt,.ov-t th.mt+th,.ov-t td.mt+td{border-left:3px solid rgba(255,255,255,.4)}
