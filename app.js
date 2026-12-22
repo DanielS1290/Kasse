@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-14";
+const VERSION = "26.12.22-15";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -443,7 +443,7 @@ async function logPaidGuests() {
       day = day || { date: o.date, entries: [] };
       day.entries = day.entries || [];
       if (day.entries.some(e => e.cashKey === key)) return SKIP;
-      day.entries.push({ user: "gast-" + g.id, name: gName(g), items: o.items, status: "approved", guest: true, paidCash: true, cashKey: key, total: sum(o), createdAt: o.createdAt, respondedAt: o.paidAt, pushedBy: o.paidBy });
+      day.entries.push({ user: "gast-" + g.id, name: gName(g), items: o.items, log: o.log, status: "approved", guest: true, paidCash: true, cashKey: key, total: sum(o), createdAt: o.createdAt, respondedAt: o.paidAt, pushedBy: o.paidBy });
       return day;
     }, "Gast bar bezahlt: " + gName(g) + " " + eur(sum(o)), CFG.dataRepo);
     done.add(key);
@@ -579,6 +579,23 @@ function mergeItems(o, items, op) {
     if (ex) ex.qty += it.qty; else o.items.push({ ...it });
   }
   o.ops = [...(o.ops || []), op.id].slice(-30);
+  o.log = [...(o.log || []), { id: op.id, at: op.at || new Date().toISOString(), items: items.map(({ once, ...it }) => it) }];   // für die Historie
+}
+// Eintrag in seine einzelnen Buchungen zerlegen. Mengen kommen aus items (Storno trifft so die letzte Buchung),
+// alles ohne Protokoll (ältere Einträge) bleibt eine Zeile.
+function bookings(e) {
+  const left = (e.items || []).map(i => ({ ...i })), rows = [];
+  for (const l of e.log || []) {
+    const items = [];
+    for (const it of l.items) {
+      const x = left.find(i => i.article === it.article && i.price === it.price), qty = Math.min(it.qty, x ? x.qty : 0);
+      if (qty > 0) { items.push({ ...x, qty }); x.qty -= qty; }
+    }
+    if (items.length) rows.push({ ...e, createdAt: l.at, items });
+  }
+  const rest = left.filter(i => i.qty > 0);
+  if (rest.length) rows.push({ ...e, items: rest });
+  return rows;
 }
 function newItems(op, booked) {
   const had = new Set(booked.flatMap(e => (e.items || []).map(i => i.article)));
@@ -1015,7 +1032,13 @@ async function resetPin(i) {
 // Jeder Benutzer pflegt seine Handynummer (für WhatsApp-Erinnerungen) selbst
 async function saveMyPhone() {
   const phone = $("#my-phone").value.trim();
-  if (phone && !/^[+0-9][0-9 ()\/.-]{5,}$/.test(phone)) return alert("Bitte eine gültige Handynummer eingeben, z.B. 0171 1234567.");
+  if (!/^[+0-9][0-9 ()\/.-]{5,}$/.test(phone)) return alert("Bitte eine gültige Handynummer eingeben, z.B. 0171 1234567.");
+  await setMyPhone(phone);
+}
+async function removeMyPhone() {
+  if (confirm("Handynummer entfernen?")) await setMyPhone("");
+}
+async function setMyPhone(phone) {
   await updateJson("users.json", users => {
     const u = users.find(x => x.github === session.github);
     if (!u) throw new Error("Benutzer nicht gefunden.");
@@ -1131,7 +1154,7 @@ function renderLogin() {
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
-      <input id="login-name" placeholder="Dein Name" aria-label="Dein Name" autocomplete="username" value="${esc(lastName())}">
+      <input id="login-name" placeholder="Name" aria-label="Name" autocomplete="username" value="${esc(lastName())}">
       <input id="login-pin" placeholder="PIN" aria-label="PIN" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
       ${storedToken() ? "" : `<input id="login-token" type="password" placeholder="Token" aria-label="Token" autocomplete="off">
       <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen</button>`}
@@ -1151,7 +1174,7 @@ function renderGuest() {
       <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <div class="mut" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
-      ${gt ? `<input id="g-name" placeholder="Dein Name" aria-label="Dein Name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
+      ${gt ? `<input id="g-name" placeholder="Name" aria-label="Name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <button class="primary" onclick="guestLogin()">Anmelden</button>`
       : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>`}
       ${storedToken() ? `<button onclick="guestMode=false;renderLogin()">Zur Mitarbeiter-Anmeldung</button>` : ""}
@@ -1630,8 +1653,8 @@ function renderKonto() {
     </div>
     <div class="card"><h3>Handynummer (optional)</h3>
       <div class="mut" style="margin:-6px 0 8px;text-align:center">Für Erinnerungen per WhatsApp vom Kassierer.</div>
-      <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567">
-      <button class="primary" onclick="saveMyPhone()">Speichern</button>
+      <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567"${session.user.phone ? " readonly" : ""}>
+      ${session.user.phone ? `<button class="bad" onclick="removeMyPhone()">Entfernen</button>` : `<button class="primary" onclick="saveMyPhone()">Speichern</button>`}
     </div>
     <div class="card"><h3>Angemeldet als ${esc(session.name)}</h3>
       <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
@@ -1657,7 +1680,7 @@ async function renderHistorie() {
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
   for (const day of (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean)) {
-    for (const e of day.entries.filter(e => !isUser || e.user === session.github)) {
+    for (const e of day.entries.filter(e => !isUser || e.user === session.github).flatMap(bookings)) {
       const k = e.createdAt ? isoDay(new Date(e.createdAt)) : day.date;   // Datum der Buchung, nicht des Dienstes
       (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
     }
