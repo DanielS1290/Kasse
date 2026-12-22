@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-3";
+const VERSION = "26.12.22-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1487,7 +1487,7 @@ let liveTimer = null;
 const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } };
 function liveHtml(entries, invs) {
   const rows = [
-    ...entries.filter(e => e.status !== "open" || true).map(e => ({ name: e.name || e.user, text: "", amount: sum(e), status: e.status })),
+    ...entries.filter(e => e.status !== "open" || true).map(e => ({ name: e.name || e.user, text: "", amount: sum(e), status: e.status, wa: e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${dayStr().slice(8)}.${dayStr().slice(5, 7)}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : "" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status }))
   ];
   if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
@@ -1501,7 +1501,7 @@ function liveHtml(entries, invs) {
       <div class="kpi"><b class="warn">${eur(wait)}</b><span>wartet</span></div>
       <div class="kpi"><b>${eur(open)}</b><span>noch offen</span></div></div>` +
     (() => {
-      const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}</span><b class="am">${eur(r.amount)}</b></div>`;
+      const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}</span><b class="am">${eur(r.amount)}</b></div>`;
       const pd = rows.filter(r => r.status === "approved");
       return rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "");
     })() +
@@ -1580,7 +1580,7 @@ function toggleGuestQr() {
     const qr = qrcode(0, "M");
     qr.addData(appUrl() + "#g=" + window._gtok);
     qr.make();
-    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Gast scannt mit der Handykamera, gibt seinen Namen ein und kann bestellen. Wird nach 2 Minuten ausgeblendet.</div>`;
+    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Gast scannt mit der Handykamera, gibt seinen Namen ein und kann bestellen.</div>`;
     const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
     btn.textContent = "QR-Code ausblenden";
   } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
@@ -1635,10 +1635,10 @@ async function renderKasse() {
 
   main.innerHTML = `
     <h2>Kasse</h2>
-    <div class="card"><div class="row" style="padding:0"><span class="l"><b>Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
     ${guestCard()}
     <button class="primary" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
+    <div class="card" style="margin-top:14px"><div class="row" style="padding:0"><span class="l" style="flex:1;min-width:0;text-align:left"><b style="font-size:14px;white-space:nowrap">Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     ${(() => {
       const pushed = entries.filter(e => e.status === "pushed");
       if (!pushed.length) return "";
@@ -1657,9 +1657,6 @@ async function renderKasse() {
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
       ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
-    <div class="card" style="margin-top:18px"><h3>Zahlungen heute</h3>
-      ${entries.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${itemsText(e)}</small>${e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${d}.${m}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : ""}</span><span style="text-align:right"><b>${eur(sum(e))}</b><br>${chip(e.status)}</span></div>`).join("") || `<div class="mut">Keine Einträge</div>`}
-    </div>
     <div class="card"><h3>Guthaben</h3>
       <div class="kpis two" style="margin:0 0 8px">
         <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
@@ -1771,7 +1768,6 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <div class="card"><div class="mut">Benutzer melden sich mit dem <b>Namen</b>, den du hier vergibst, der <b>Start-PIN 0000</b> (beim ersten Login ändern sie sie) und dem gemeinsamen <b>Zugangs-Token</b> an und bleiben danach angemeldet. Ein eigenes GitHub-Konto brauchen sie nicht. Eine vergessene PIN kannst du hier auf 0000 zurücksetzen. Die Handynummer kann nur der Benutzer selbst im Tab „Konto“ eintragen.</div></div>
     <details class="card ud"><summary><span class="un">Benutzer</span></summary>
     ${users.map((u, i) => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ur">${ROLE_LABEL[u.role] || ""}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
