@@ -334,3 +334,6 @@ details.ud.sub-ud:has(>summary .ub):not(:has(>summary .ur)){background:transpare
 .ov3 .rr{grid-template-columns:minmax(0,1fr) 22px;column-gap:2px}
 .ov3 .rr span{font-size:13px}
 .ov3 .rr b{font-size:18px}
+/* Gast: Buchen/Abmelden fest am Listenende (nicht schwebend), Betrag nach Barzahlung grün "bezahlt" */
+.bookbar.end{position:static;background:none}
+.daybar .paid{font-size:inherit;color:var(--green)}

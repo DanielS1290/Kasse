@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-8";
+const VERSION = "26.12.22-9";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -56,6 +56,7 @@ const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approv
 async function gh(path, { method = "GET", body } = {}) {
   const res = await fetch(CFG.api + path, {
     method,
+    cache: "no-cache",   // immer den aktuellen Stand holen (GitHub erlaubt sonst 60 s Browser-Cache)
     headers: {
       "Authorization": "Bearer " + session.token,
       "Accept": "application/vnd.github+json",
@@ -148,6 +149,7 @@ const gName = g => "Gast_" + g.name;
 const gActive = g => Date.parse(g.until) > Date.now();
 const gOpenOrders = g => (g.orders || []).filter(o => o.status === "open" && (o.items || []).length);
 const gOpenSum = g => Math.round(gOpenOrders(g).reduce((a, o) => a + sum(o), 0) * 100) / 100;
+const gPaid = g => !gOpenOrders(g).length && (g.orders || []).some(o => o.status === "paid");   // alles bar abkassiert
 const gBusy = g => gOpenOrders(g).length > 0 || (g.orders || []).some(o => o.status === "paid" && !o.logged);
 
 async function loadGuestData() {
@@ -157,6 +159,21 @@ async function loadGuestData() {
   session.user = me;
   session.name = me.name;
   todayFile = { date: dayStr(), entries: (me.orders || []).filter(o => o.date === dayStr()).map(o => ({ user: me.id, name: me.name, items: o.items, status: o.status === "paid" ? "approved" : "open" })) };
+}
+
+// Gast-Ansicht: solange etwas offen ist, alle 15 s prüfen, ob der Kassierer abkassiert hat
+async function refreshGuest() {
+  if (document.hidden || booking || !session || session.role !== "guest" || !gOpenOrders(session.user).length) return;
+  try {
+    const s = session;
+    await loadGuestData();
+    if (session === s && !booking && !pressT && gPaid(s.user)) renderEintragen();
+  } catch (e) { /* nächster Versuch beim nächsten Takt */ }
+}
+function startGuestLive() {
+  stopLive();
+  liveTimer = setInterval(refreshGuest, 15000);
+  document.onvisibilitychange = refreshGuest;
 }
 
 async function loadGuests() {
@@ -983,7 +1000,7 @@ function render() {
   stopLive();
   lastPopupCheck = 0;
   const isGuest = session.role === "guest";
-  if (isGuest) activeTab = "eintragen";
+  if (isGuest) { activeTab = "eintragen"; startGuestLive(); }
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -1067,7 +1084,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${session.role === "guest" ? "" : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
@@ -1076,7 +1093,7 @@ function renderEintragen() {
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
     <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
-    <div class="bookbar">
+    <div class="bookbar${session.role === "guest" ? " end" : ""}">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout()">Abmelden</button>` : ""}
     </div>`;
