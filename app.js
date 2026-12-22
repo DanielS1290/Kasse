@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-11";
+const VERSION = "26.12.22-12";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1661,7 +1661,10 @@ async function renderHistorie() {
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
   for (const day of (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean)) {
-    days[day.date] = { entries: isUser ? day.entries.filter(e => e.user === session.github) : day.entries, credits: [] };
+    for (const e of day.entries.filter(e => !isUser || e.user === session.github)) {
+      const k = e.createdAt ? isoDay(new Date(e.createdAt)) : day.date;   // Datum der Buchung, nicht des Dienstes
+      (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
+    }
   }
   for (const c of credits) {
     const k = isoDay(new Date(c.at));
@@ -1679,7 +1682,7 @@ async function renderHistorie() {
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${e.status === "pushed" ? "wartet" : statusLabel(e.status)}</span>${e.resolved ? `<small class="tm">${resLabel(e.resolved)}</small>` : ""}${e.status === "approved" && e.respondedAt ? `<small class="tm">${hhmm(e.respondedAt)}</small>` : ""}</span></div>` })),
+      ...entries.map(e => ({ t: e.createdAt || e.respondedAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${e.status === "pushed" ? "wartet" : statusLabel(e.status)}</span>${e.resolved ? `<small class="tm">${resLabel(e.resolved)}</small>` : ""}${e.createdAt ? `<small class="tm">${hhmm(e.createdAt)}</small>` : ""}</span></div>` })),
       ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><span class="chip ${iv.status}">${statusLabel(iv.status)}</span><small class="tm">${iv.resolved ? resLabel(iv.resolved) : hhmm(iv.respondedAt)}</small></span></div>` })),
       ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${esc(crText(c))}</span><span class="hr"><span class="chip ${c.amount < 0 ? "declined" : "approved"}">${crAmt(c)}</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
