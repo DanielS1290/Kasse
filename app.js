@@ -13,14 +13,17 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-9";
+const VERSION = "26.12.22-10";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
 let config = null;         // config.json
-let todayFile = null;      // days/YYYY-MM-DD.json
+let todayFile = null;      // days/YYYY-MM-DD.json (aktueller Dienst) { date, entries }
+let openDays = [];         // frühere Dienste, in denen noch etwas offen ist [{ date, entries }]
+let allUsers = [];         // users.json
+let allInv = [];           // invoices.json
 let activeTab = "eintragen";
-let historyCache = [];     // Cache für geladene Tage
+const dayCache = {};       // Cache für geladene Tage: Dateiname -> { sha, day }
 
 // ===== HILFSFUNKTIONEN =====
 const $ = s => document.querySelector(s);
@@ -49,25 +52,44 @@ const shiftInfoAt = ts => {
 };
 const dayStr = () => shiftInfoAt(Date.now()).date;
 const dayPath = () => `days/${dayStr()}.json`;
-const sum = e => (e.items || []).reduce((s, i) => s + i.price * i.qty, 0);
-const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approved:"✔ bezahlt", declined:"✘ abgelehnt", pending:"wartet auf Bestätigung" }[s] || s);
+const r2 = n => Math.round(n * 100) / 100;
+const sum = e => r2((e.items || []).reduce((s, i) => s + i.price * i.qty, 0));
+const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approved:"✔ bezahlt", declined:"✘ abgelehnt", pending:"wartet auf Bestätigung", withdrawn:"zurückgezogen" }[s] || s);
+const shiftOf = iso => shiftInfoAt(Date.parse(iso)).date;   // zu welchem Dienst gehört ein Zeitpunkt
+const dLabel = date => date.slice(8, 10) + "." + date.slice(5, 7) + "." + date.slice(2, 4);
+const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // ===== GITHUB API =====
+// Fehlerarten: biz = fachlich (nicht wiederholen), net = Verbindung/GitHub (e.unsure: evtl. trotzdem gespeichert)
+const NET_TIMEOUT = 15000;
+const bizErr = m => Object.assign(new Error(m), { biz: true });
+const netErr = (m, status = 0) => Object.assign(new Error(m), { net: true, status });
+const HTTP_HINT = { 401: "Token ungültig oder abgelaufen", 403: "Limit erreicht oder Rechte fehlen, bitte in ein paar Minuten nochmal", 404: "kein Schreibzugriff", 429: "Limit erreicht, bitte in ein paar Minuten nochmal" };
 async function gh(path, { method = "GET", body } = {}) {
-  const res = await fetch(CFG.api + path, {
-    method,
-    cache: "no-cache",   // immer den aktuellen Stand holen (GitHub erlaubt sonst 60 s Browser-Cache)
-    headers: {
-      "Authorization": "Bearer " + session.token,
-      "Accept": "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      ...(body ? { "Content-Type": "application/json" } : {})
-    },
-    body: body ? JSON.stringify(body) : undefined
-  });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error("GitHub-Fehler " + res.status + " – bitte Token/Rechte prüfen");
-  return res.status === 204 ? true : res.json();
+  if (!session) throw netErr("Nicht angemeldet");
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), NET_TIMEOUT);
+  try {
+    const res = await fetch(CFG.api + path, {
+      method,
+      signal: ctl.signal,
+      cache: "no-cache",   // immer den aktuellen Stand holen (GitHub erlaubt sonst 60 s Browser-Cache)
+      headers: {
+        "Authorization": "Bearer " + session.token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(body ? { "Content-Type": "application/json" } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    if (res.status === 404 && method === "GET") return null;
+    if (!res.ok) throw netErr("GitHub-Fehler " + res.status + (HTTP_HINT[res.status] ? " – " + HTTP_HINT[res.status] : ""), res.status);
+    return res.status === 204 ? true : await res.json();
+  } catch (e) {
+    if (e.net) throw e;
+    const x = netErr(ctl.signal.aborted ? "Keine Antwort vom Server" : "Keine Verbindung");
+    x.timeout = ctl.signal.aborted;
+    throw x;
+  } finally { clearTimeout(t); }
 }
 
 // Repo: Gäste arbeiten nur in Kasse_Gast_data, alle anderen in Kasse_data (explizit überschreibbar)
@@ -85,23 +107,124 @@ async function writeJson(path, obj, message, sha, repo = repoOf()) {
   }});
 }
 
-// Lesen → ändern → schreiben (mit Retry bei Konflikt)
+// Lesen → ändern → schreiben. Bei Konflikt (mehrere speichern gleichzeitig) bis 45 s mit wachsender Pause wiederholen.
+// Der Mutator bekommt als 2. Wert "unsure" (ein früherer Versuch wurde evtl. schon gespeichert) und gibt SKIP zurück,
+// wenn nichts (mehr) zu tun ist. Dadurch wird auch bei Funkloch nichts doppelt gebucht. Ergebnis: der gespeicherte Stand.
+const SKIP = Symbol("nichts zu tun");
+let writeSeq = 0;   // zählt eigene Schreibvorgänge (damit ein gleichzeitiges Neuladen keinen alten Stand anzeigt)
 async function updateJsonRaw(path, mutator, message, repo = repoOf()) {
-  for (let i = 0; i < 3; i++) {
-    const cur = await readJson(path, repo);
+  const end = Date.now() + 45000;
+  let fails = 0, unsure = false;
+  for (let i = 0; ; i++) {
+    let put = false;
     try {
-      await writeJson(path, mutator(cur ? cur.data : null), message, cur ? cur.sha : undefined, repo);
-      return;
+      const cur = await readJson(path, repo);
+      const next = mutator(cur ? cur.data : null, unsure);
+      if (next === SKIP) { if (unsure) writeSeq++; return cur ? cur.data : null; }
+      put = true;
+      await writeJson(path, next, message, cur ? cur.sha : undefined, repo);
+      writeSeq++;
+      return next;
     } catch (e) {
-      if (!/^GitHub-Fehler/.test(e.message)) throw e;   // fachlicher Fehler aus dem Mutator → direkt melden
-      if (i === 2) throw new Error("Speichern fehlgeschlagen – bitte erneut versuchen.");
+      if (!e.net) throw e;   // fachlicher Fehler aus dem Mutator → direkt melden
+      const conflict = e.status === 409 || e.status === 422;
+      if (put && (e.status === 0 || e.status >= 500)) unsure = true;
+      if (!conflict) fails += e.timeout ? 2 : 1;
+      if ([401, 403, 404, 429].includes(e.status) || fails >= 3 || Date.now() > end) {
+        if (conflict) e.message = "Gerade speichern sehr viele gleichzeitig – bitte gleich nochmal versuchen.";
+        e.unsure = unsure;
+        throw e;
+      }
+      await wait(conflict ? 50 + Math.random() * Math.min(300 * 2 ** i, 2500) : 700 * fails);
     }
   }
 }
 async function updateJson(path, mutator, message, repo) {
   busyN++; showBusy();
   try { return await updateJsonRaw(path, mutator, message, repo); }
-  finally { busyN--; if (!busyN && !busyHold) hideBusy(); }
+  finally { busyN--; hideBusy(); }
+}
+
+// Aktion ausführen, jeden Fehler melden, danach Anzeige auffrischen
+async function act(what, fn) {
+  try { await fn(); }
+  catch (e) {
+    alert(e.biz ? e.message : what + " fehlgeschlagen: " + e.message + (e.unsure ? "\nOb es gespeichert wurde, ist unklar. Bitte die Anzeige prüfen, sobald wieder Verbindung besteht." : ""));
+    try { await loadData(); } catch (x) {}
+  }
+  if (session) render();
+}
+
+// ===== AUSGANG: jede Buchung/Geldbewegung hat eine feste Vorgangsnummer und liegt bis zur Bestätigung auf dem Gerät =====
+// Bricht die Verbindung ab oder wird die App geschlossen, wird sie später genau einmal nachgeholt.
+const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+let obMem = [];
+const obAll = () => { try { return JSON.parse(localStorage.getItem("kasse_outbox") || "[]"); } catch (e) { return obMem; } };
+const obSave = l => { obMem = l; try { localStorage.setItem("kasse_outbox", JSON.stringify(l)); } catch (e) {} };
+const obDel = id => obSave(obAll().filter(o => o.id !== id));
+const obWait = () => obAll().filter(o => !obBusy.has(o.id));   // noch unbestätigt
+const obBusy = new Set();
+async function sendOp(op, again) {
+  if (op.kind === "book") return updateJsonRaw(`days/${op.date}.json`, day => addToDay(day, op), op.msg, CFG.dataRepo);
+  if (op.kind === "gast") return updateJsonRaw("guests.json", list => addToGuest(list, op), op.msg, CFG.guestRepo);
+  if (op.kind === "inv") return updateJsonRaw("invoices.json", list => {
+    list = Array.isArray(list) ? list : [];
+    if (list.some(x => x.id === op.inv.id)) return SKIP;
+    if (op.inv.ref && list.some(x => x.ref === op.inv.ref)) throw bizErr("Dafür gibt es schon eine korrigierte Rechnung.");
+    list.push(op.inv);
+    return list;
+  }, op.msg, CFG.dataRepo);
+  if (op.kind === "bar") return updateJsonRaw("cash.json", list => {
+    list = Array.isArray(list) ? list : [];
+    if (list.some(x => x.id === op.rec.id)) return SKIP;
+    list.push(op.rec);
+    return list;
+  }, op.msg, CFG.dataRepo);
+  if (op.kind === "geld") {   // Guthaben + Journal in EINEM Schritt, danach Protokoll (wird sonst von heal() nachgeholt)
+    if (again && (await loadCredits()).some(c => c.id === op.rec.id)) return null;
+    const us = await updateJsonRaw("users.json", users => {
+      const u = (users || []).find(x => x.github === op.rec.user);
+      if (!u) throw bizErr("Benutzer nicht gefunden – es wurde nichts gebucht.");
+      u.journal = u.journal || [];
+      if (u.journal.some(j => j.id === op.rec.id)) return SKIP;
+      u.balance = r2((u.balance || 0) + op.rec.amount);
+      u.journal = [...u.journal, op.rec].slice(-10);
+      return users;
+    }, op.msg, CFG.dataRepo);
+    try { await logCredits([op.rec]); } catch (e) {}
+    return us;
+  }
+}
+async function commitOp(op) {
+  obBusy.add(op.id);
+  obSave([...obAll().filter(o => o.id !== op.id), op]);
+  busyN++; showBusy();
+  try { const r = await sendOp(op); obDel(op.id); return r; }
+  catch (e) { if (!e.unsure) obDel(op.id); throw e; }   // sicher nicht gespeichert → raus; unklar → bleibt liegen
+  finally { obBusy.delete(op.id); busyN--; hideBusy(); }
+}
+let flushing = false;
+async function flushOutbox() {
+  if (flushing || !session) return;
+  flushing = true;
+  try {
+    for (const op of obWait()) {
+      if (session.role === "guest" && op.kind !== "gast") continue;
+      try { await sendOp(op, true); obDel(op.id); }
+      catch (e) {
+        if (e.net) break;
+        obDel(op.id);
+        alert("Ein früherer Vorgang konnte nicht nachgeholt werden (" + op.msg + "): " + e.message);
+      }
+    }
+  } finally { flushing = false; }
+}
+const obBanner = () => { const l = obWait(); return l.length ? `<div class="card warnbox"><b>Noch nicht bestätigt</b><div style="margin-top:4px">${l.map(o => esc(o.msg)).join("<br>")}</div><div class="mut" style="margin-top:4px">Keine Verbindung. Wird automatisch geprüft und nachgeholt, bitte nicht nochmal eingeben.</div><button class="sm" style="margin-top:10px" onclick="retryOutbox()">Jetzt prüfen</button></div>` : ""; };
+async function retryOutbox() {
+  busyN++; showBusy("Wird geprüft …");
+  try { await loadData(); } catch (e) { alert(e.message); }
+  finally { busyN--; hideBusy(); }
+  if (session) render();
 }
 
 // ===== DATEN LADEN =====
@@ -124,21 +247,115 @@ function defaultConfig() {
   };
 }
 
-async function loadData() {
-  const c = await readJson("config.json");
+async function loadData(again) {
+  await flushOutbox();
+  const s = session, w = writeSeq, date = dayStr();
+  if (s.role === "guest") {
+    const [c] = await Promise.all([readJson("config.json"), loadGuestData()]);
+    if (session !== s) return;
+    setConfig(c);
+    lastLoad = lastFull = Date.now();
+    return;
+  }
+  const [c, t, u, inv, old] = await Promise.all([readJson("config.json"), readJson(`days/${date}.json`), readJson("users.json"), loadInvoices(), loadOpenDays(date), loadGuests()]);
+  if (session !== s) return;
+  if (w !== writeSeq && !again) return loadData(true);   // währenddessen wurde gespeichert → nochmal frisch lesen
+  setConfig(c);
+  todayFile = { date, entries: (t && t.data.entries) || [] };
+  openDays = old;
+  allInv = inv;
+  if (u) {
+    allUsers = u.data;
+    const me = u.data.find(x => x.github === session.github);
+    if (!me) { alert("Dein Zugang wurde entfernt. Bitte beim Admin melden."); logout(); return; }
+    session.user = me; session.name = me.name; session.role = me.role;
+  }
+  lastLoad = lastFull = Date.now();
+  guestHousekeeping();
+  heal();
+}
+function setConfig(c) {
   config = c && c.data && c.data.rolls && c.data.meals ? c.data : defaultConfig();
   config.snacks = config.snacks || [];
   config.drinks = config.drinks || [];
-  if (session.role === "guest") return loadGuestData();
-  const t = await readJson(dayPath());
-  todayFile = t ? t.data : { date: dayStr(), entries: [] };
-  const u = await readJson("users.json");
-  if (u) {
-    const me = u.data.find(x => x.github === session.github);
-    if (me) session.user = me;
+}
+let lastLoad = 0, lastFull = 0;
+// Kleiner Takt zwischendurch: nur Buchungen und Rechnungen (Kasse: auch Gäste), schont das gemeinsame GitHub-Limit
+async function loadLight() {
+  const s = session, w = writeSeq, date = dayStr();
+  const [t, inv] = await Promise.all([readJson(`days/${date}.json`), loadInvoices(), activeTab === "kasse" ? loadGuests() : null]);
+  if (session !== s || w !== writeSeq) return;
+  todayFile = { date, entries: (t && t.data.entries) || [] };
+  allInv = inv;
+  lastLoad = Date.now();
+}
+
+// ----- Frühere Dienste: alles, was noch nicht erledigt ist, bleibt sichtbar (auch nach 08:00) -----
+// Pro Tagesdatei merkt sich das Gerät (über die Prüfsumme sha), ob noch etwas offen ist; nur geänderte Dateien werden geladen.
+const DAYS_BACK = 60;
+const unresolved = e => !e.guest && (e.items || []).length > 0 && (e.status === "open" || e.status === "pushed" || (e.status === "declined" && !e.resolved));
+const dayMeta = () => { try { return JSON.parse(localStorage.getItem("kasse_days") || "{}"); } catch (e) { return {}; } };
+const cashOf = day => (day.entries || []).filter(e => e.paidCash).map(e => [e.respondedAt, sum(e)]);
+let dayCash = [];   // Barzahlungen der Gäste aus früheren Diensten [[Zeitpunkt, Betrag]]
+async function loadOpenDays(today) {
+  const files = (await listDayFiles()).filter(f => f.name !== today + ".json"), old = dayMeta(), meta = {}, out = [];
+  const load = files.filter((f, i) => { const m = old[f.name]; if (m && m.sha === f.sha && !m.open) { meta[f.name] = m; return false; } return m || i < DAYS_BACK; });
+  for (let i = 0; i < load.length; i += 6) {
+    const part = await Promise.all(load.slice(i, i + 6).map(loadDayFile));
+    part.forEach((d, k) => {
+      if (!d) return;
+      const f = load[i + k], open = d.entries.some(unresolved);
+      meta[f.name] = { sha: f.sha, open, cash: cashOf(d) };
+      if (open) out.push(d);
+    });
   }
-  await loadGuests();
-  guestHousekeeping();
+  try { localStorage.setItem("kasse_days", JSON.stringify(meta)); } catch (e) {}
+  dayCash = Object.values(meta).flatMap(m => m.cash || []);
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+const allDays = () => [...openDays, todayFile];
+// gespeicherten Stand eines Tages direkt übernehmen (ohne neu zu laden)
+function setDay(date, data) {
+  const d = { date, entries: (data && data.entries) || [] };
+  if (todayFile && todayFile.date === date) todayFile = d;
+  else openDays = [...openDays.filter(x => x.date !== date), ...(d.entries.some(unresolved) ? [d] : [])].sort((a, b) => a.date.localeCompare(b.date));
+}
+const dayKey = (date, e) => "day:" + date + ":" + (e.createdAt || "") + ":" + (e.pushedAt || "");
+const listBy = f => allDays().flatMap(d => d.entries.filter(e => !e.guest && f(e)).map(e => ({ e, user: e.user, date: d.date, key: dayKey(d.date, e) })));
+const myPushed = () => listBy(e => e.user === session.github && e.status === "pushed");
+const pushedList = () => listBy(e => e.status === "pushed");
+const openList = () => listBy(e => e.status === "open" && (e.items || []).length);
+const myPendingInv = () => allInv.filter(i => i.user === session.github && i.status === "pending");
+const isStaff = () => session.role === "kassenwart" || session.role === "admin";
+const userBy = id => allUsers.find(u => u.github === id);
+
+// Abgelehntes, um das sich der Kassierer noch kümmern muss (Tagesabschluss und Rechnungen)
+const declinedList = () => [
+  ...listBy(e => e.status === "declined" && !e.resolved).map(x => ({ ref: x.e.user + "|" + x.key, key: x.key, date: x.date, user: x.e.user, name: x.e.name || x.e.user, amount: sum(x.e), text: itemsText(x.e), reason: x.e.reason, title: "24er " + dLabel(x.date), at: x.e.respondedAt })),
+  ...allInv.filter(i => i.status === "declined" && !i.resolved).map(i => ({ ref: i.user + "|inv:" + i.id, key: "inv:" + i.id, inv: i.id, user: i.user, name: i.name, amount: i.amount, text: esc(i.text), reason: i.reason, title: "Rechnung", at: i.respondedAt }))
+];
+
+// Selbstheilung nach Abbrüchen: maßgeblich ist, was wirklich abgebucht wurde (users.json → charged / journal)
+let healing = false;
+async function heal() {
+  if (healing || !session || session.role === "guest") return;
+  healing = true;
+  const s = session, w = writeSeq;
+  try {
+    const staff = isStaff(), us = allUsers.filter(u => staff || u.github === s.github);
+    for (const u of us) {
+      const paid = new Set(u.charged || []);
+      for (const x of listBy(e => e.user === u.github && (e.status === "pushed" || e.status === "declined"))) if (paid.has(x.key)) setDay(x.date, await markEntry(x.date, u.github, x.key, "approved", u.name));
+      for (const i of allInv.filter(v => v.user === u.github && v.status !== "approved")) if (paid.has("inv:" + i.id)) allInv = await markInvoice(i.id, u.github, "approved", u.name);
+    }
+    if (staff) {
+      const jr = us.flatMap(u => u.journal || []);
+      if (jr.length) { const cr = await loadCredits(), miss = jr.filter(j => !cr.some(c => c.id === j.id)); if (miss.length) await logCredits(miss); }
+      for (const d of declinedList()) if (allInv.some(i => i.ref === d.ref)) await markResolved(d, "corrected");
+    }
+  } catch (e) { /* beim nächsten Laden erneut */ }
+  healing = false;
+  if (session === s && w !== writeSeq && !busyN && !modalOpen()) { if (activeTab === "kasse") updateKasse(); else render(); }
 }
 
 // ===== GÄSTE (Repo Kasse_Gast_data: config.json = Spiegel der Artikel/Preise, guests.json = Gäste + Bestellungen) =====
@@ -153,35 +370,28 @@ const gPaid = g => !gOpenOrders(g).length && (g.orders || []).some(o => o.status
 const gBusy = g => gOpenOrders(g).length > 0 || (g.orders || []).some(o => o.status === "paid" && !o.logged);
 
 async function loadGuestData() {
-  const f = await readJson("guests.json");
+  const w = writeSeq, f = await readJson("guests.json");
+  if (w !== writeSeq) return;
   const me = f && Array.isArray(f.data) && f.data.find(x => x.id === session.github);
-  if (!me) throw new Error("Gastzugang nicht mehr vorhanden.");
+  if (!me) throw bizErr("Gastzugang nicht mehr vorhanden.");
+  setGuest(me);
+}
+function setGuest(me) {
   session.user = me;
   session.name = me.name;
   todayFile = { date: dayStr(), entries: (me.orders || []).filter(o => o.date === dayStr()).map(o => ({ user: me.id, name: me.name, items: o.items, status: o.status === "paid" ? "approved" : "open" })) };
 }
 
-// Gast-Ansicht: solange etwas offen ist, alle 15 s prüfen, ob der Kassierer abkassiert hat
-async function refreshGuest() {
-  if (document.hidden || booking || !session || session.role !== "guest" || !gOpenOrders(session.user).length) return;
-  try {
-    const s = session;
-    await loadGuestData();
-    if (session === s && !booking && !pressT && gPaid(s.user)) renderEintragen();
-  } catch (e) { /* nächster Versuch beim nächsten Takt */ }
-}
-function startGuestLive() {
-  stopLive();
-  liveTimer = setInterval(refreshGuest, 15000);
-  document.onvisibilitychange = refreshGuest;
-}
 
-async function loadGuests() {
+async function loadGuests(strict) {
   try {
     const f = await readJson("guests.json", CFG.guestRepo);
     guests = f && Array.isArray(f.data) ? f.data : [];
     guestRepoOk = true;
-  } catch (e) { guests = []; guestRepoOk = false; }
+  } catch (e) {
+    if (strict) throw e;
+    if (!guestRepoOk || [401, 403].includes(e.status)) { guests = []; guestRepoOk = false; }   // kurzer Aussetzer: letzten Stand behalten
+  }
 }
 
 // Offene Gast-Bestellungen von heute (für Übersicht / Brötchenzählung beim Personal)
@@ -205,23 +415,24 @@ async function logPaidGuests() {
     await updateJsonRaw(`days/${o.date}.json`, day => {
       day = day || { date: o.date, entries: [] };
       day.entries = day.entries || [];
-      if (!day.entries.some(e => e.cashKey === key))
-        day.entries.push({ user: "gast-" + g.id, name: gName(g), items: o.items, status: "approved", guest: true, paidCash: true, cashKey: key, total: sum(o), createdAt: o.createdAt, respondedAt: o.paidAt, pushedBy: o.paidBy });
+      if (day.entries.some(e => e.cashKey === key)) return SKIP;
+      day.entries.push({ user: "gast-" + g.id, name: gName(g), items: o.items, status: "approved", guest: true, paidCash: true, cashKey: key, total: sum(o), createdAt: o.createdAt, respondedAt: o.paidAt, pushedBy: o.paidBy });
       return day;
     }, "Gast bar bezahlt: " + gName(g) + " " + eur(sum(o)), CFG.dataRepo);
     done.add(key);
   }
   await updateJsonRaw("guests.json", list => {
-    (list || []).forEach(g => (g.orders || []).forEach(o => { if (done.has("gast:" + g.id + ":" + o.createdAt)) o.logged = true; }));
-    return list;
+    let n = 0;
+    (list || []).forEach(g => (g.orders || []).forEach(o => { if (!o.logged && done.has("gast:" + g.id + ":" + o.createdAt)) { o.logged = true; n++; } }));
+    return n ? list : SKIP;
   }, "Gast-Zahlungen protokolliert", CFG.guestRepo);
   await loadGuests();
 }
 
-// Einmal pro Sitzung: Preise spiegeln, Zahlungen nachprotokollieren, abgelaufene + erledigte Gäste löschen
+// Einmal pro Sitzung: Preise spiegeln, abgelaufene + erledigte Gäste löschen. Zahlungen werden immer nachprotokolliert.
 async function guestHousekeeping() {
-  if (guestHk || !guestRepoOk) return;
-  guestHk = true;
+  if (hkRun || !guestRepoOk || (guestHk && !guests.some(g => (g.orders || []).some(o => o.status === "paid" && !o.logged)))) return;
+  hkRun = true; guestHk = true;
   try {
     await syncGuestConfig();
     await logPaidGuests();
@@ -230,7 +441,9 @@ async function guestHousekeeping() {
       await loadGuests();
     }
   } catch (e) { guestHk = false; }
+  hkRun = false;
 }
+let hkRun = false;
 
 // ===== LOGIN / LOGOUT =====
 // Login: Name (vom Admin angelegt) + 4-stellige PIN + gemeinsames Zugangs-Token (Contents-Recht auf Kasse_data).
@@ -304,7 +517,7 @@ async function loginInner() {
     render();
   } catch (e) {
     session = null;
-    if (stored && /GitHub-Fehler (401|403)|nicht lesbar/.test(e.message)) {
+    if (stored && /GitHub-Fehler 401|nicht lesbar/.test(e.message)) {
       try { localStorage.removeItem("kasse_token"); } catch (x) {}
       alert("Das gespeicherte Token ist ungültig oder abgelaufen. Bitte neues Token eingeben.");
       return renderLogin();
@@ -318,82 +531,84 @@ function forgetToken() {
   renderLogin();
 }
 
-function logout() {
+function logout(ask) {
+  if (ask && session && session.role === "guest" && gOpenSum(session.user) > 0 && !confirm("Du hast noch " + eur(gOpenSum(session.user)) + " offen. Bitte bar beim Kassierer bezahlen.\nJetzt abmelden?")) return;
+  if (ask && obWait().length && !confirm("Eine Buchung ist noch nicht bestätigt (keine Verbindung). Sie wird erst nachgeholt, wenn die App auf diesem Gerät wieder geöffnet und angemeldet ist.\nTrotzdem abmelden?")) return;
   if (session && session.role === "guest") guestMode = true;   // nächster Gast auf demselben Handy
   session = null;
   cart = {};
-  popupLater = false;
+  popupLater.clear();
   removePopup();
   try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); localStorage.removeItem("kasse_guest"); } catch (e) {}
   render();
 }
 
 // ===== EINTRAGEN =====
-async function addItems(items, label) {
-  if (session.role === "guest") {
-    await updateJson("guests.json", list => {
-      const g = (list || []).find(x => x.id === session.github);
-      if (!g) throw new Error("Gastzugang nicht mehr vorhanden.");
-      if (!gActive(g)) throw new Error("Dein Gastzugang ist abgelaufen.");
-      g.orders = g.orders || [];
-      let o = g.orders.find(x => x.date === dayStr() && x.status === "open");
-      if (!o) { o = { date: dayStr(), items: [], status: "open", createdAt: new Date().toISOString() }; g.orders.push(o); }
-      for (const it of items) {
-        const ex = o.items.find(i => i.article === it.article && i.price === it.price);
-        if (ex) ex.qty += it.qty; else o.items.push({ ...it });
-      }
-      return list;
-    }, label + " – Gast " + session.name);
-    await loadData();
-    render();
-    return;
+// Buchung in den Tag eintragen (genau einmal je Vorgangsnummer); "once"-Artikel (Mittagessen, Kaffee …) nur 1× pro Dienst
+function mergeItems(o, items, op) {
+  for (const { once, ...it } of items) {
+    const ex = o.items.find(i => i.article === it.article && i.price === it.price);
+    if (ex) ex.qty += it.qty; else o.items.push({ ...it });
   }
-  await updateJson(dayPath(), day => {
-    day = day || { date: dayStr(), entries: [] };
-    day.entries = day.entries || [];
-    let e = day.entries.find(x => x.user === session.github && x.status === "open");
-    if (!e) {
-      e = { user: session.github, name: session.name, items: [], status: "open", createdAt: new Date().toISOString() };
-      if (session.role === "guest") e.guest = true;
-      day.entries.push(e);
-    }
-    for (const it of items) {
-      const ex = e.items.find(i => i.article === it.article && i.price === it.price);
-      if (ex) ex.qty += it.qty;
-      else e.items.push({ ...it });
-    }
-    return day;
-  }, label + " – " + session.name);
-  await loadData();
-  render();
+  o.ops = [...(o.ops || []), op.id].slice(-30);
+}
+function newItems(op, booked) {
+  const had = new Set(booked.flatMap(e => (e.items || []).map(i => i.article)));
+  const items = op.items.filter(i => !(i.once && had.has(i.article)));
+  op.dup = op.items.filter(i => !items.includes(i)).map(i => i.name);
+  if (!items.length) throw bizErr("Schon gebucht: " + op.dup.join(", "));
+  return items;
+}
+function addToDay(day, op) {
+  day = day || { date: op.date, entries: [] };
+  day.entries = day.entries || [];
+  const mine = day.entries.filter(e => e.user === op.user);
+  if (mine.some(e => (e.ops || []).includes(op.id))) return SKIP;
+  const items = newItems(op, mine.filter(e => e.status !== "declined"));
+  let e = mine.find(x => x.status === "open");
+  if (!e) { e = { user: op.user, name: op.name, items: [], status: "open", createdAt: new Date().toISOString() }; day.entries.push(e); }
+  mergeItems(e, items, op);
+  return day;
+}
+function addToGuest(list, op) {
+  const g = (list || []).find(x => x.id === op.user);
+  if (!g) throw bizErr("Gastzugang nicht mehr vorhanden.");
+  g.orders = g.orders || [];
+  if (g.orders.some(o => (o.ops || []).includes(op.id))) return SKIP;
+  if (Date.parse(op.at) >= Date.parse(g.until)) throw bizErr("Dein Gastzugang ist abgelaufen.");
+  const day = g.orders.filter(o => o.date === op.date), items = newItems(op, day);
+  let o = day.find(x => x.status === "open");
+  if (!o) { o = { date: op.date, items: [], status: "open", createdAt: new Date().toISOString() }; g.orders.push(o); }
+  mergeItems(o, items, op);
+  return list;
 }
 
 async function removeOne(article, price) {
-  const key = String(article);
-  const it = (todayFile.entries || []).flatMap(e => e.items).find(i => i.article === key && i.price === price);
+  const key = String(article), id = newId(), date = todayFile.date, me = session.github;
+  const it = todayFile.entries.filter(e => e.user === me).flatMap(e => e.items).find(i => i.article === key && i.price === price);
   if (!confirm("1× " + (it ? it.name : key) + " stornieren?")) return;
-  await updateJson(dayPath(), day => {
-    const e = (day.entries || []).find(x => x.user === session.github && x.status === "open");
+  await act("Storno", async () => setDay(date, await updateJson(`days/${date}.json`, (day, unsure) => {
+    const mine = ((day && day.entries) || []).filter(x => x.user === me);
+    if (mine.some(x => (x.ops || []).includes(id))) return SKIP;
+    const e = mine.find(x => x.status === "open");
     const ex = e && e.items.find(i => i.article === key && i.price === price);
-    if (!ex) throw new Error("Artikel nicht mehr vorhanden (schon gepusht?).");
+    if (!ex) { if (unsure) return SKIP; throw bizErr("Artikel nicht mehr vorhanden (schon abgeschlossen?)."); }
     ex.qty -= 1;
     e.items = e.items.filter(i => i.qty > 0);
+    e.ops = [...(e.ops || []), id].slice(-30);
     if (!e.items.length) day.entries = day.entries.filter(x => x !== e);
     return day;
-  }, "Storno 1 Artikel – " + session.name);
-  await loadData();
-  render();
+  }, "Storno 1 Artikel – " + session.name)));
 }
 async function cancelAll() {
+  const date = todayFile.date, me = session.github;
   if (!confirm("Alle heutigen Buchungen stornieren?")) return;
-  await updateJson(dayPath(), day => {
-    const before = (day.entries || []).length;
-    day.entries = (day.entries || []).filter(x => !(x.user === session.github && x.status === "open"));
-    if (day.entries.length === before) throw new Error("Nichts zu stornieren (schon gepusht?).");
+  await act("Storno", async () => setDay(date, await updateJson(`days/${date}.json`, (day, unsure) => {
+    const all = (day && day.entries) || [], rest = all.filter(x => !(x.user === me && x.status === "open"));
+    if (rest.length === all.length) { if (unsure) return SKIP; throw bizErr("Nichts zu stornieren (schon abgeschlossen?)."); }
+    day.entries = rest;
     return day;
-  }, "Storno alles – " + session.name);
-  await loadData();
-  render();
+  }, "Storno alles – " + session.name)));
 }
 
 // ----- WARENKORB: erst alles antippen, dann unten buchen -----
@@ -411,7 +626,7 @@ function cartItems() {
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
     if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r && !r.hidden) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
     else if (kind === "b") { const r = sundayItems().find(x => x.id === id); if (r && sundayOn()) items.push({ article: "b-" + r.id, name: r.name, price: r.price, qty, countOnly: true }); }
-    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty }); }
+    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty, once: true }); }
     else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a && !a.hidden) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
     else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
   }
@@ -436,21 +651,32 @@ function pressEnd(key) {
 }
 function pressCancel() { clearTimeout(pressT); pressT = null; }
 async function bookCart() {
-  const had = new Set();
-  for (const e of (todayFile.entries || [])) if (e.user === session.github && e.status !== "declined") for (const i of e.items) had.add(i.article);
-  const items = cartItems().filter(i => !config.meals.some(m => m.id === i.article) || !had.has(i.article));
-  if (!items.length || booking) return;
+  if (booking) return;
+  if (todayFile.date !== dayStr()) {
+    try { await loadData(); } catch (e) { todayFile = { date: dayStr(), entries: [] }; }
+    alert("Inzwischen hat der Dienst gewechselt. Bitte Auswahl prüfen und nochmal auf Buchen tippen.");
+    return session && render();
+  }
+  const items = cartItems();
+  if (!items.length) return;
   booking = true;
   const btn = document.querySelector("#book-btn");
   if (btn) { btn.disabled = true; btn.textContent = "Buche …"; }
+  const guest = session.role === "guest", label = "Buchung: " + items.map(i => i.qty + "× " + i.name).join(", ");
+  const op = { id: newId(), kind: guest ? "gast" : "book", date: dayStr(), user: session.github, name: session.name, items, at: new Date().toISOString(), msg: label + (guest ? " – Gast " : " – ") + session.name };
+  let msg = "";
   try {
-    await addItems(items, "Buchung: " + items.map(i => i.qty + "× " + i.name).join(", "));
+    const res = await commitOp(op);
     cart = {};
-    render();
+    if (guest) setGuest((res || []).find(g => g.id === op.user) || session.user); else setDay(op.date, res);
+    if (op.dup && op.dup.length) msg = "Gebucht. Nicht nochmal gebucht, weil schon vorhanden: " + op.dup.join(", ");
   } catch (e) {
-    alert("Buchung fehlgeschlagen: " + e.message);
-    renderEintragen();
-  } finally { booking = false; }
+    if (e.unsure) { cart = {}; msg = "Die Verbindung ist abgebrochen. Ob gebucht wurde, prüft die App automatisch und holt es sonst nach. Bitte nicht nochmal buchen."; }
+    else { msg = e.biz ? e.message : "Nicht gebucht: " + e.message + "\nDeine Auswahl bleibt erhalten, bitte nochmal versuchen."; if (e.biz) try { await loadData(); } catch (x) {} }
+  }
+  booking = false;
+  if (msg) alert(msg);
+  if (session) render();
 }
 
 // ===== BRÖTCHEN-ÜBERSICHT =====
@@ -470,41 +696,61 @@ function rollCounts() {
 
 // ===== TAGESABSCHLUSS (PUSH / ABSTIMMUNG) =====
 async function pushDay() {
-  if (!confirm("Alle offenen Beträge heute abschließen? Danach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
-  window._sent = {};
-  const today = dayStr();
-
-  // 1. Status auf "pushed" setzen
-  await updateJson(dayPath(), day => {
-    (day.entries || []).forEach(e => {
-      if (e.status === "open" && !e.guest) {
-        e.status = "pushed";
-        e.pushedBy = session.github;
-        e.pushedAt = new Date().toISOString();
-      }
-    });
-    return day;
-  }, "Tagesabschluss gepusht von " + session.name);
-
-  await loadData();
-  render();
+  await act("Tagesabschluss", async () => {
+    busyN++; showBusy("Wird geprüft …");
+    try { await loadData(); } finally { busyN--; hideBusy(); }   // neueste Buchungen, auch aus früheren Diensten
+    const list = openList();
+    if (!list.length) throw bizErr("Es ist nichts offen.");
+    const old = list.filter(x => x.date !== todayFile.date);
+    if (!confirm(`Tagesabschluss für ${list.length} offene ${list.length === 1 ? "Buchung" : "Buchungen"} über ${eur(list.reduce((a, x) => a + sum(x.e), 0))}?` + (old.length ? `\nDavon ${old.length} aus früheren Diensten.` : "") + "\nDanach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
+    window._sent = {};
+    for (const date of [...new Set(list.map(x => x.date))]) {
+      setDay(date, await updateJson(`days/${date}.json`, day => {
+        const o = ((day && day.entries) || []).filter(e => e.status === "open" && !e.guest);
+        if (!o.length) return SKIP;
+        o.forEach(e => { e.status = "pushed"; e.pushedBy = session.github; e.pushedByName = session.name; e.pushedAt = new Date().toISOString(); });
+        return day;
+      }, "Tagesabschluss gepusht von " + session.name));
+    }
+  });
 }
 
 // Abbuchung genau einmal: Marker in u.charged verhindert Doppelabbuchung bei Wiederholung.
 async function chargeOnce(key, amount, msg) {
-  await updateJson("users.json", users => {
-    const u = users.find(x => x.github === session.github);
-    if (!u) throw new Error("Benutzer nicht gefunden.");
+  allUsers = await updateJson("users.json", users => {
+    const u = (users || []).find(x => x.github === session.github);
+    if (!u) throw bizErr("Benutzer nicht gefunden.");
     u.charged = u.charged || [];
-    if (!u.charged.includes(key)) {
-      u.balance = Math.round((u.balance - amount) * 100) / 100;
-      u.charged.push(key);
-      if (u.charged.length > 60) u.charged = u.charged.slice(-60);
-    }
+    if (u.charged.includes(key)) return SKIP;
+    u.balance = r2((u.balance || 0) - amount);
+    u.charged.push(key);
+    if (u.charged.length > 60) u.charged = u.charged.slice(-60);
     return users;
   }, msg);
+  session.user = userBy(session.github) || session.user;
 }
-let busyN = 0, busyHold = false;
+// Status setzen: "approved" gilt immer (es wurde abgebucht), "declined" nur solange noch auf Zustimmung gewartet wird
+function markEntry(date, user, key, status, name, reason) {
+  return updateJsonRaw(`days/${date}.json`, day => {
+    const en = ((day && day.entries) || []).find(x => x.user === user && dayKey(date, x) === key);
+    if (!en || en.status === status || (status === "declined" && en.status !== "pushed")) return SKIP;
+    en.status = status; en.total = sum(en); en.respondedAt = new Date().toISOString();
+    delete en.reason; delete en.resolved;
+    if (reason) en.reason = reason;
+    return day;
+  }, (status === "approved" ? "Zustimmung " : "Ablehnung ") + name, CFG.dataRepo);
+}
+function markInvoice(id, user, status, name, reason) {
+  return updateJsonRaw("invoices.json", list => {
+    const inv = (list || []).find(x => x.id === id && x.user === user);
+    if (!inv || inv.status === status || (status === "declined" && inv.status !== "pending")) return SKIP;
+    inv.status = status; inv.respondedAt = new Date().toISOString();
+    delete inv.reason; delete inv.resolved;
+    if (reason) inv.reason = reason;
+    return list;
+  }, (status === "approved" ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + name, CFG.dataRepo);
+}
+let busyN = 0;
 function showBusy(text) {
   const old = document.querySelector("#busy");
   if (old) { if (text) old.querySelector(".bt").textContent = text; return; }
@@ -513,77 +759,88 @@ function showBusy(text) {
   d.innerHTML = `<div class="sheet" style="text-align:center"><div class="card"><div class="spin"></div><div class="bt" style="font-size:16px;margin-top:14px">${text || "Bitte warten …"}</div></div></div>`;
   document.body.appendChild(d);
 }
-function hideBusy() { busyHold = false; if (busyN) return; const d = document.querySelector("#busy"); if (d) d.remove(); }
+function hideBusy() { if (busyN) return; const d = document.querySelector("#busy"); if (d) d.remove(); }
 let responding = false;
-async function respond(ok) {
+// Zustimmen/Ablehnen für genau diese Buchung bzw. Rechnung (key). Erst abbuchen (mit Marker), dann als bezahlt markieren.
+async function respond(key, ok) {
   if (responding) return;
-  const e = todayFile.entries.find(x => x.user === session.github && x.status === "pushed");
-  if (!e) return;
-  const total = sum(e);
-  const key = "day:" + dayStr() + ":" + (e.createdAt || "") + ":" + (e.pushedAt || "");
+  const isInv = key.startsWith("inv:"), id = Number(key.slice(4)), date = key.slice(4, 14), me = session.github;
+  let reason = "";
+  if (!ok) {
+    reason = prompt("Was stimmt nicht? Der Kassierer bekommt diesen Hinweis (darf leer bleiben).", "");
+    if (reason === null) return;
+    reason = reason.trim().slice(0, 120);
+  }
   responding = true;
-  document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
-  busyHold = true; showBusy("Zahlung wird verbucht …");
+  busyN++; showBusy(ok ? "Zahlung wird verbucht …" : "Wird gemeldet …");
+  let done = null, fail = "";
   try {
-    // 1. ZUERST abbuchen (mit Marker), 2. dann erst als bezahlt markieren
-    if (ok) await chargeOnce(key, total, "Belastung " + eur(total) + " (" + session.name + ")");
-    await updateJson(dayPath(), day => {
-      const en = day.entries.find(x => x.user === session.github && x.status === "pushed");
-      if (en) {
-        en.status = ok ? "approved" : "declined";
-        en.total = total;
-        en.respondedAt = new Date().toISOString();
-      }
-      return day;
-    }, (ok ? "Zustimmung" : "Ablehnung") + " " + session.name);
-  } catch (err) {
-    responding = false; hideBusy();
-    alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Zustimmen tippen – es wird nicht doppelt abgebucht.");
-    try { await loadData(); } catch (e2) {}
-    render();
-    return;
+    const [f, u] = await Promise.all([readJson(isInv ? "invoices.json" : `days/${date}.json`), readJson("users.json")]);   // frischer Stand
+    const x = isInv ? ((f && f.data) || []).find(i => i.id === id && i.user === me) : ((f && f.data.entries) || []).find(e => e.user === me && dayKey(date, e) === key);
+    if (!x) throw bizErr("Dieser Betrag ist nicht mehr vorhanden.");
+    const mine = ((u && u.data) || []).find(v => v.github === me), charged = !!mine && (mine.charged || []).includes(key);
+    if (!charged && x.status !== (isInv ? "pending" : "pushed")) throw bizErr({ approved: "Das ist schon bezahlt.", declined: "Das wurde schon abgelehnt.", withdrawn: "Die Rechnung wurde vom Kassierer zurückgezogen." }[x.status] || "Das ist nicht mehr offen.");
+    const total = isInv ? x.amount : sum(x), pay = ok || charged;   // schon abgebucht → immer als bezahlt abschließen
+    if (pay) await chargeOnce(key, total, "Belastung " + (isInv ? "Rechnung " : "") + eur(total) + " (" + session.name + ")");
+    if (isInv) allInv = await markInvoice(id, me, pay ? "approved" : "declined", session.name, reason);
+    else setDay(date, await markEntry(date, me, key, pay ? "approved" : "declined", session.name, reason));
+    done = { pay, late: pay && !ok, total, by: isInv ? allUsers.find(v => v.name === x.createdBy) : userBy(x.pushedBy) };
+  } catch (e) {
+    fail = e.biz ? e.message : "Es ist ein Fehler aufgetreten: " + e.message + (ok ? "\nBitte nochmal auf Zustimmen tippen – es wird nicht doppelt abgebucht." : "\nBitte nochmal versuchen.");
   }
   responding = false;
-  await loadData();
-  hideBusy();
+  busyN--; hideBusy();
+  if (fail) { alert(fail); try { await loadData(); } catch (e) {} if (session) render(); return; }
   render();
-  if (ok) showNotice("Betrag beglichen", `<b>${eur(total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
+  if (done.pay) showNotice("Betrag beglichen", `${done.late ? "Der Betrag war schon abgebucht und kann nicht mehr abgelehnt werden.<br>" : ""}<b>${eur(done.total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
+  else showNotice("Abgelehnt", `Der Kassierer sieht die Ablehnung in der App und stellt dir bei Bedarf eine korrigierte Rechnung.` + (hasPhone(done.by) && done.by.github !== me ? `<br><br>${waBtn(done.by, `Hallo ${done.by.name}, ich habe ${eur(done.total)} abgelehnt${reason ? ": " + reason : ""}. Bitte in der Kasse-App prüfen: ${appUrl()}`)}` : ""));
 }
 
 function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
-async function bookTopUp(github) {
+async function bookTopUp(github, out) {
   const el = document.getElementById("amt-" + github);
-  const amount = parseFloat(String((el && el.value) || "").replace(",", "."));
-  if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
-  const u = (window._users || []).find(x => x.github === github);
-  if (!confirm(eur(amount) + " wirklich auf das Konto von " + (u ? u.name : github) + " aufladen?")) return;
-  await topUp(github, amount);
+  const amount = r2(parseFloat(String((el && el.value) || "").replace(",", ".")));
+  if (!(amount > 0)) return alert("Bitte gültigen Betrag eingeben.");
+  const u = userBy(github), name = u ? u.name : github, rest = r2(((u && u.balance) || 0) - amount);
+  if (!confirm(out ? `${eur(amount)} vom Konto von ${name} abziehen?\n(bar ausgezahlt oder zu viel aufgeladen)\nNeues Guthaben: ${eur(rest)}` + (rest < 0 ? "\nACHTUNG: Das Konto geht ins Minus." : "") : eur(amount) + " wirklich auf das Konto von " + name + " aufladen?")) return;
+  await topUp(github, out ? -amount : amount);
 }
 async function topUp(github, amount) {
-  if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
-  await updateJson("users.json", users => {
-    const u = users.find(x => x.github === github);
-    if (u) u.balance = Math.round((u.balance + amount) * 100) / 100;
-    return users;
-  }, "Guthaben +" + eur(amount) + " für " + github);
-  try {
-    const u = (window._users || []).find(x => x.github === github);
-    const now = new Date().toISOString();
-    await updateJson("credits.json", list => {
-      list = Array.isArray(list) ? list : [];
-      list.push({ id: Date.now(), user: github, name: u ? u.name : github, text: "Aufladung", kind: "topup", amount, by: session.name, at: now, seenAt: now });
-      return list;
-    }, "Aufladung-Protokoll: " + (u ? u.name : github));
-  } catch (e) {}
-  await loadData();
-  render();
+  if (!amount || isNaN(amount)) return alert("Bitte gültigen Betrag eingeben.");
+  const u = userBy(github), name = u ? u.name : github, out = amount < 0, now = new Date().toISOString();
+  const rec = { id: newId(), user: github, name, text: out ? "Auszahlung" : "Aufladung", kind: out ? "payout" : "topup", amount, by: session.name, at: now, ...(out ? {} : { seenAt: now }) };
+  await moveMoney(rec, out ? "Auszahlung " + eur(-amount) + " an " + name : "Guthaben +" + eur(amount) + " für " + name, out ? "Ausgezahlt" : "Aufgeladen");
 }
+// Geldbewegung auf einem Konto; bei Verbindungsabbruch wird sie automatisch genau einmal nachgeholt
+async function moveMoney(rec, msg, title) {
+  try {
+    const us = await commitOp({ id: rec.id, kind: "geld", rec, msg });
+    if (us) { allUsers = us; session.user = userBy(session.github) || session.user; }
+  } catch (e) {
+    alert(e.unsure ? "Die Verbindung ist abgebrochen. Ob gebucht wurde, prüft die App automatisch und holt es sonst nach.\nBitte NICHT nochmal eingeben." : e.biz ? e.message : "Nicht gebucht: " + e.message + "\nBitte nochmal versuchen.");
+    if (session) render();
+    return false;
+  }
+  render();
+  const u = userBy(rec.user);
+  showNotice(title, `${esc(rec.name)}: <b class="${rec.amount < 0 ? "neg" : "pos"}">${rec.amount < 0 ? "−" : "+"}${eur(Math.abs(rec.amount))}</b>${u ? `<br>Neues Guthaben: <b class="${balClass(u.balance)}">${eur(u.balance)}</b>` : ""}`);
+  return true;
+}
+const logCredits = recs => updateJsonRaw("credits.json", list => {
+  list = Array.isArray(list) ? list : [];
+  const add = recs.filter(r => !list.some(c => c.id === r.id));
+  if (!add.length) return SKIP;
+  list.push(...add);
+  return list;
+}, "Protokoll: " + recs.map(r => r.text + " " + r.name).join(", "), CFG.dataRepo);
+const crText = c => c.kind === "topup" ? "Aufladung" : c.kind === "payout" ? "Auszahlung" : "Gutschrift: " + c.text;
+const crAmt = c => (c.amount < 0 ? "−" : "+") + eur(Math.abs(c.amount));
 // Aufladeverlauf des eigenen Kontos (Tipp auf das Guthaben)
 async function showTopupHistory() {
   let list = [];
   try { list = (await loadCredits()).filter(c => c.user === session.github).reverse(); } catch (e) { return alert("Verlauf konnte nicht geladen werden: " + e.message); }
   const fmt = iso => { const d = new Date(iso); return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" }) + " " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); };
-  const body = list.length ? `<div style="max-height:50vh;overflow:auto;text-align:left">${list.slice(0, 40).map(c => `<div class="row"><span class="l">${esc(c.kind === "topup" ? "Aufladung" : "Gutschrift: " + c.text)}<small>${fmt(c.at)}${c.by ? " · " + esc(c.by) : ""}</small></span><b class="pos">+${eur(c.amount)}</b></div>`).join("")}</div>` : "Noch keine Aufladungen oder Gutschriften.";
+  const body = list.length ? `<div style="max-height:50vh;overflow:auto;text-align:left">${list.slice(0, 40).map(c => `<div class="row"><span class="l">${esc(crText(c))}<small>${fmt(c.at)}${c.by ? " · " + esc(c.by) : ""}</small></span><b class="${c.amount < 0 ? "neg" : "pos"}">${crAmt(c)}</b></div>`).join("")}</div>` : "Noch keine Aufladungen oder Gutschriften.";
   showNotice("Aufladeverlauf", body);
 }
 
@@ -595,60 +852,68 @@ async function loadInvoices() {
 
 async function createInvoice() {
   const user = $("#inv-user").value;
-  const amount = Math.round(parseFloat(String($("#inv-amt").value).replace(",", ".")) * 100) / 100;
+  const amount = r2(parseFloat(String($("#inv-amt").value).replace(",", ".")));
   const text = $("#inv-txt").value.trim();
   if (!user) return alert("Bitte Benutzer wählen.");
-  if (!amount || amount <= 0) return alert("Bitte gültigen Betrag eingeben.");
+  if (!(amount > 0)) return alert("Bitte gültigen Betrag eingeben.");
   if (!text) return alert("Bitte einen Text eingeben.");
-  const target = (window._users || []).find(u => u.github === user);
-  const inv = { id: Date.now(), user, name: target ? target.name : user, text, amount, status: "pending", createdBy: session.name, createdAt: new Date().toISOString() };
-  const btn = document.querySelector("#inv-btn");
-  if (btn) { btn.disabled = true; btn.textContent = "Speichere …"; }
+  const target = userBy(user), corr = window._corr && window._corr.user === user ? window._corr : null;
+  const inv = { id: newId(), user, name: target ? target.name : user, text, amount, status: "pending", createdBy: session.name, createdAt: new Date().toISOString(), ...(corr ? { ref: corr.ref } : {}) };
   try {
-    await updateJson("invoices.json", list => {
-      list = Array.isArray(list) ? list : [];
-      list.push(inv);
-      return list;
-    }, "Rechnung " + eur(amount) + " für " + inv.name);
+    allInv = await commitOp({ id: inv.id, kind: "inv", inv, msg: (corr ? "Korrigierte Rechnung " : "Rechnung ") + eur(amount) + " für " + inv.name }) || allInv;
   } catch (e) {
-    if (btn) { btn.disabled = false; btn.textContent = "In Rechnung stellen"; }
-    return alert("Rechnung konnte nicht gespeichert werden: " + e.message);
-  }
-  window._lastInv = inv;
-  renderKasse();
-}
-
-async function respondInvoice(id, ok) {
-  if (responding) return;
-  const inv0 = (await loadInvoices()).find(x => x.id === id && x.user === session.github);
-  if (!inv0) { alert("Rechnung nicht gefunden."); return; }
-  const amount = inv0.amount;
-  responding = true;
-  document.querySelectorAll(".pending button").forEach(b => b.disabled = true);
-  busyHold = true; showBusy("Zahlung wird verbucht …");
-  try {
-    if (ok) await chargeOnce("inv:" + id, amount, "Belastung Rechnung " + eur(amount) + " (" + session.name + ")");
-    await updateJson("invoices.json", list => {
-      const inv = (list || []).find(x => x.id === id && x.user === session.github && x.status === "pending");
-      if (inv) {
-        inv.status = ok ? "approved" : "declined";
-        inv.respondedAt = new Date().toISOString();
-      }
-      return list;
-    }, (ok ? "Rechnung bestätigt" : "Rechnung abgelehnt") + " – " + session.name);
-  } catch (err) {
-    responding = false; hideBusy();
-    alert("Es ist ein Fehler aufgetreten: " + err.message + "\nBitte nochmal auf Bestätigen tippen – es wird nicht doppelt abgebucht.");
-    try { await loadData(); } catch (e2) {}
-    render();
+    alert(e.unsure ? "Die Verbindung ist abgebrochen. Ob die Rechnung gespeichert wurde, prüft die App automatisch und holt es sonst nach.\nBitte NICHT nochmal eingeben." : e.biz ? e.message : "Rechnung nicht gespeichert: " + e.message + "\nBitte nochmal versuchen.");
+    if (e.unsure || e.biz) { window._corr = null; try { await loadData(); } catch (x) {} render(); }
     return;
   }
-  responding = false;
-  await loadData();
-  hideBusy();
+  window._lastInv = inv;
+  if (corr) { try { await markResolved(corr, "corrected"); } catch (e) { /* holt heal() nach */ } window._corr = null; }
   render();
-  if (ok) showNotice("Betrag beglichen", `<b>${eur(amount)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
+  window.scrollTo(0, 0);
 }
+// ----- ABGELEHNT: Kassierer stellt eine korrigierte Rechnung oder hakt den Betrag ab -----
+async function markResolved(d, how) {
+  const set = x => { if (!x || x.status !== "declined" || x.resolved) return false; x.resolved = { how, by: session.name, at: new Date().toISOString() }; return true; };
+  const msg = (how === "corrected" ? "Ablehnung korrigiert: " : "Ablehnung erledigt (nicht berechnet): ") + d.name + " " + eur(d.amount);
+  if (d.inv) allInv = await updateJsonRaw("invoices.json", l => set((l || []).find(i => i.id === d.inv)) ? l : SKIP, msg, CFG.dataRepo);
+  else setDay(d.date, await updateJsonRaw(`days/${d.date}.json`, day => set(((day && day.entries) || []).find(e => e.user === d.user && dayKey(d.date, e) === d.key)) ? day : SKIP, msg, CFG.dataRepo));
+}
+function correctDeclined(ref) {
+  const d = declinedList().find(x => x.ref === ref);
+  if (!d) return;
+  window._corr = d;
+  const det = document.querySelector("#inv-det");
+  if (!det) return;
+  det.open = true;
+  $("#inv-user").value = d.user; $("#inv-user-b").textContent = d.name;
+  $("#inv-amt").value = d.amount.toFixed(2).replace(".", ",");
+  $("#inv-txt").value = d.inv ? "Korrektur: " + ((allInv.find(i => i.id === d.inv) || {}).text || "").replace(/^Korrektur: /, "") : "Korrektur 24er " + dLabel(d.date);
+  $("#inv-corr").innerHTML = `Korrektur für <b>${esc(d.name)}</b>, ${esc(d.title)}, bisher ${eur(d.amount)}${d.reason ? `<br>Grund: „${esc(d.reason)}“` : ""}<br>Betrag anpassen und In Rechnung stellen.`;
+  det.scrollIntoView({ block: "start" });
+}
+async function dropDeclined(ref) {
+  const d = declinedList().find(x => x.ref === ref);
+  if (!d || !confirm(`${d.name}, ${d.title}: ${eur(d.amount)} nicht berechnen und als erledigt abhaken?`)) return;
+  await act("Abhaken", async () => { busyN++; showBusy(); try { await markResolved(d, "dropped"); } finally { busyN--; hideBusy(); } });
+}
+async function withdrawInvoice(id) {
+  const inv = allInv.find(i => i.id === id);
+  if (!inv || !confirm(`Rechnung „${inv.text}“ über ${eur(inv.amount)} für ${inv.name} zurückziehen?`)) return;
+  await act("Zurückziehen", async () => {
+    allInv = await updateJson("invoices.json", list => {
+      const x = (list || []).find(i => i.id === id);
+      if (!x || x.status === "withdrawn") return SKIP;
+      if (x.status !== "pending") throw bizErr("Die Rechnung wurde inzwischen " + (x.status === "approved" ? "bezahlt." : "abgelehnt."));
+      x.status = "withdrawn"; x.respondedAt = new Date().toISOString();
+      return list;
+    }, "Rechnung zurückgezogen: " + inv.name + " " + eur(inv.amount));
+  });
+}
+const declinedHtml = () => {
+  const l = declinedList();
+  return l.length ? `<div class="card pending"><h3>Abgelehnt – bitte prüfen</h3>${l.map(d => `<div class="dec"><div class="row" style="border:0;padding-bottom:2px"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div><button class="primary" data-ref="${esc(d.ref)}" onclick="correctDeclined(this.dataset.ref)">Korrigierte Rechnung stellen</button><button data-ref="${esc(d.ref)}" onclick="dropDeclined(this.dataset.ref)">Nicht berechnen, erledigt</button></div>`).join("")}</div>` : "";
+};
+
 
 // ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
 const appUrl = () => location.origin + location.pathname;
@@ -662,15 +927,14 @@ const hasPhone = user => !!(user && user.phone && user.phone.replace(/\D/g, "").
 const waBtn = (user, text) => hasPhone(user)
   ? `<a class="wa" href="${waLink(user, text)}" target="_blank" rel="noopener">WhatsApp</a>`
   : `<small style="color:var(--warn,#e0a030)">keine Handynummer – Benutzer muss sie im Tab Konto eintragen</small>`;
-const dayMsg = (e, d, m) => `Hallo ${e.name || e.user}, am ${d}.${m}. sind bei dir ${eur(sum(e))} offen (${itemsText(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
+const itemsPlain = e => (e.items || []).map(i => `${i.qty}× ${i.name || i.article}`).join(", ");
+const dayMsg = (e, date) => `Hallo ${e.name || e.user}, vom 24er am ${dLabel(date)} sind bei dir ${eur(sum(e))} offen (${itemsPlain(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
 window._sent = window._sent || {};
 // Nächste Nachricht des Tagesabschlusses öffnen (ein Tipp = eine Person, Browser erlauben nur ein Fenster pro Tipp)
 function groupMsg() {
-  const [y, m, d] = dayStr().split("-");
-  const pushed = ((todayFile && todayFile.entries) || []).filter(x => x.status === "pushed");
-  const lines = pushed.map(e => `${e.name || e.user}: ${eur(sum(e))}`);
-  const total = pushed.reduce((a, e) => a + sum(e), 0);
-  return `Essensliste FRW 10/1 – offene Beträge vom ${d}.${m}.${y.slice(2)}:\n${lines.join("\n")}\nSumme: ${eur(total)}\nBitte in der App bestätigen: ${appUrl()}`;
+  const l = pushedList(), today = todayFile.date;
+  const lines = l.map(x => `${x.e.name || x.e.user}: ${eur(sum(x.e))}` + (x.date !== today ? ` (vom ${dLabel(x.date)})` : ""));
+  return `Essensliste FRW 10/1 – offene Beträge, 24er vom ${dLabel(today)}:\n${lines.join("\n")}\nSumme: ${eur(l.reduce((a, x) => a + sum(x.e), 0))}\nBitte in der App bestätigen: ${appUrl()}`;
 }
 function sendGroup() { window.open("https://wa.me/?text=" + encodeURIComponent(groupMsg()), "_blank"); }
 async function copyGroup() {
@@ -678,13 +942,11 @@ async function copyGroup() {
   catch (e) { prompt("Text zum Kopieren:", groupMsg()); }
 }
 function sendNext() {
-  const [y, m, d] = dayStr().split("-");
-  const users = window._users || [];
-  const e = ((todayFile && todayFile.entries) || []).find(x => x.status === "pushed" && !window._sent[x.user] && hasPhone(users.find(u => u.github === x.user)));
-  if (!e) return;
-  window._sent[e.user] = true;
-  window.open(waLink(users.find(u => u.github === e.user), dayMsg(e, d, m)), "_blank");
-  renderKasse();
+  const x = pushedList().find(v => !window._sent[v.user + v.key] && hasPhone(userBy(v.e.user)));
+  if (!x) return;
+  window._sent[x.user + x.key] = true;
+  window.open(waLink(userBy(x.e.user), dayMsg(x.e, x.date)), "_blank");
+  updateKasse();
 }
 
 // ===== ADMIN =====
@@ -696,10 +958,10 @@ async function addUser() {
   if (!name) return alert("Name erforderlich.");
   const existing = window._adminUsers || [];
   if (existing.find(u => u.name.trim().toLowerCase() === name.toLowerCase())) return alert("Name existiert bereits.");
-  let id = slug(name), n = 2;
-  while (existing.find(u => u.github === id)) id = slug(name) + "-" + n++;
-  await updateJson("users.json", users => {
+  const id = slug(name) + "-" + Date.now().toString(36).slice(-5);   // immer neu, damit keine alten Buchungen eines gelöschten Namensvetters auftauchen
+  await updateJson("users.json", (users, unsure) => {
     users = users || [];
+    if (unsure && users.find(u => u.github === id)) return SKIP;
     if (users.find(u => u.name.trim().toLowerCase() === name.toLowerCase() || u.github === id)) throw new Error("Name existiert bereits.");
     users.push({ github: id, name, role, phone: "", balance: 0 });
     return users;
@@ -758,9 +1020,15 @@ async function deleteUser(i) {
   const target = (window._adminUsers || [])[i];
   if (!target) return;
   if (target.github === session.github) return alert("Du kannst dich nicht selbst löschen.");
-  if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?\nAktuelles Guthaben: " + eur(target.balance) + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
-  await updateJson("users.json", users => users.filter(x => x.github !== target.github), "Benutzer gelöscht: " + target.name);
-  render();
+  await act("Löschen", async () => {
+    await loadData();
+    const id = target.github, u = userBy(id), bal = r2((u && u.balance) || 0);
+    const open = r2(listBy(e => e.user === id && unresolved(e)).reduce((a, x) => a + sum(x.e), 0) + allInv.filter(v => v.user === id && (v.status === "pending" || (v.status === "declined" && !v.resolved))).reduce((a, v) => a + v.amount, 0));
+    if (open > 0) throw bizErr(target.name + " hat noch " + eur(open) + " offen. Bitte erst im Tab Kasse klären, dann löschen.");
+    if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Aufladen → Auszahlen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
+    await updateJson("users.json", users => users.filter(x => x.github !== id), "Benutzer gelöscht: " + target.name + " (Guthaben " + eur(bal) + ")");
+    allUsers = allUsers.filter(x => x.github !== id);
+  });
 }
 
 
@@ -768,24 +1036,24 @@ async function deleteUser(i) {
 async function listDayFiles() {
   const res = await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/days`);
   if (!res) return [];
-  return res.filter(f => f.name.endsWith(".json")).map(f => f.name).sort().reverse();
+  return res.filter(f => f.name.endsWith(".json")).map(f => ({ name: f.name, sha: f.sha })).sort((a, b) => b.name.localeCompare(a.name));
 }
 
-async function loadDayFile(filename) {
-  const date = filename.replace(".json", "");
-  let cached = historyCache.find(h => h.date === date);
-  if (cached) return cached;
-  const f = await readJson(`days/${filename}`);
-  if (!f) return null;
-  const obj = { date, entries: f.data.entries || [] };
-  historyCache.push(obj);
-  return obj;
+async function loadDayFile(f) {   // über die Prüfsumme immer aktuell, unveränderte Tage kommen aus dem Speicher
+  const hit = dayCache[f.name];
+  if (hit && hit.sha === f.sha) return { date: hit.day.date, entries: JSON.parse(JSON.stringify(hit.day.entries)) };
+  const r = await readJson(`days/${f.name}`);
+  if (!r) return null;
+  const day = { date: f.name.replace(".json", ""), entries: r.data.entries || [] };
+  dayCache[f.name] = { sha: r.sha, day: JSON.parse(JSON.stringify(day)) };
+  return day;
 }
 
 async function loadAllDays(limit = 90) {
   const files = await listDayFiles();
   const slice = files.slice(0, limit);
-  const days = await Promise.all(slice.map(f => loadDayFile(f)));
+  const days = [];
+  for (let i = 0; i < slice.length; i += 8) days.push(...await Promise.all(slice.slice(i, i + 8).map(loadDayFile)));
   return days.filter(Boolean);
 }
 
@@ -796,6 +1064,13 @@ const lowNotice = () => {
   const b = session.user.balance ?? 0;
   if (b >= lowLimit()) return "";
   return `<div class="card warnbox"><b>${b <= 0 ? "Du bist pleite!" : "Du bist fast pleite!"}</b><div style="margin-top:2px">Kontostand: <b>${eur(b)}</b></div><div class="mut" style="margin-top:2px">Bitte beim Kassierer aufladen</div></div>`;
+};
+// Hinweis auf eigene Beträge aus früheren Diensten
+const oldNotice = () => {
+  const l = openDays.flatMap(d => d.entries.filter(e => e.user === session.github && !e.guest && (e.status === "open" || e.status === "pushed")).map(e => ({ e, date: d.date })));
+  if (!l.length) return "";
+  const wait = l.some(x => x.e.status === "pushed");
+  return `<div class="card warnbox"><b>Noch offen: ${eur(l.reduce((a, x) => a + sum(x.e), 0))}</b><div class="mut" style="margin-top:2px">vom ${[...new Set(l.map(x => dLabel(x.date)))].join(", ")} · ${wait ? `<u onclick="setTab('konto')" style="cursor:pointer">im Konto bestätigen</u>` : "wird beim nächsten Tagesabschluss abgerechnet"}</div></div>`;
 };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ICON = {
@@ -897,6 +1172,7 @@ async function restoreGuest() {
     return true;
   } catch (e) {
     session = null;
+    if (e.net) throw e;   // nur keine Verbindung: Anmeldung behalten
     try { localStorage.removeItem("kasse_guest"); } catch (x) {}
     return false;
   }
@@ -997,10 +1273,10 @@ function render() {
   if (session.mustChangePin) return renderChangePin();
   if (session.role === "guest" && !gActive(session.user)) { alert("Dein Gastzugang ist abgelaufen. Offene Beträge bitte bar beim Kassierer bezahlen."); return logout(); }
   removePopup();
-  stopLive();
+  if (todayFile.date !== dayStr()) { todayFile = { date: dayStr(), entries: [] }; lastLoad = lastFull = 0; setTimeout(tick, 0); }   // neuer Dienst: alten Stand nicht mehr anzeigen
   lastPopupCheck = 0;
   const isGuest = session.role === "guest";
-  if (isGuest) { activeTab = "eintragen"; startGuestLive(); }
+  if (isGuest) activeTab = "eintragen";
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -1022,7 +1298,8 @@ function render() {
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
-    <nav ${isGuest ? 'hidden' : ""}>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}</button>`).join("")}</nav>`;
+    <nav ${isGuest ? 'hidden' : ""}>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}${t[0] === "kasse" ? `<i class="nb" hidden></i>` : ""}</button>`).join("")}</nav>`;
+  updateBadge();
 
   window._dir = 0;
   const renderers = {
@@ -1034,7 +1311,59 @@ function render() {
     kasse: renderKasse,
     admin: renderAdmin
   };
-  (renderers[activeTab] || renderEintragen)();
+  const main = document.querySelector("#main");
+  Promise.resolve().then(renderers[activeTab] || renderEintragen).catch(e => {
+    console.error(e);
+    if (main.isConnected) main.innerHTML = `<div class="card warnbox"><b>Laden fehlgeschlagen</b><div class="mut" style="margin-top:4px">${esc(e.message)}</div><button class="primary" onclick="render()">Erneut versuchen</button></div>`;
+  });
+}
+const modalOpen = () => !!document.querySelector("#popup,#notice,#scan,#busy");
+function updateBadge() {
+  const b = document.querySelector("nav .nb");
+  if (!b || !session || !isStaff()) return;
+  const n = declinedList().length;
+  b.hidden = !n; b.textContent = n;
+}
+
+// ----- AUTOMATISCH AKTUELL: alle 60 s (Kasse und Gast mit offenem Betrag alle 15 s) und komplett beim Zurückkehren in die App -----
+let ticking = false;
+const stateSnap = () => JSON.stringify([config, todayFile, openDays, session.role === "guest" ? session.user : [session.user.balance, session.role, session.name, myPendingInv(), declinedList(), guests], obWait().length]);
+async function tick(force) {
+  if (ticking || document.hidden || !session || !session.github || !session.user || !todayFile || session.mustChangePin || busyN || booking || responding || pressT) return;
+  const guest = session.role === "guest", fast = guest ? gOpenOrders(session.user).length > 0 : activeTab === "kasse";
+  if (Date.now() - lastLoad < (force === true ? 3000 : fast || obWait().length ? 15000 : 60000)) return;
+  ticking = true;
+  const s = session, before = stateSnap();
+  try {
+    if (guest || force === true || obWait().length || todayFile.date !== dayStr() || Date.now() - lastFull > (activeTab === "kasse" ? 180000 : 300000)) { await loadData(); if (activeTab === "kasse") await cashLoad(); }
+    else await loadLight();
+    if (session === s && !busyN && !booking && !responding && !pressT) {
+      if (activeTab === "kasse") updateKasse();
+      else if (before !== stateSnap() && !modalOpen() && ["eintragen", "broetchen"].includes(activeTab)) render();
+      updateBadge();
+      checkPopups();
+      checkUpdate();
+    }
+  } catch (e) { /* nächster Versuch beim nächsten Takt */ }
+  ticking = false;
+}
+setInterval(tick, 5000);
+document.addEventListener("visibilitychange", () => tick(true));
+window.addEventListener("online", () => tick(true));
+window.addEventListener("pageshow", () => tick(true));
+// Sicherheitsnetz: kein Fehler bleibt ohne Meldung
+window.addEventListener("unhandledrejection", e => { e.preventDefault(); hideBusy(); alert("Das hat nicht geklappt: " + ((e.reason && e.reason.message) || e.reason)); });
+// Neue App-Version? Dann (nur bei leerer Auswahl) einmal neu laden, damit alle Handys denselben Stand haben
+let lastUpd = Date.now();
+async function checkUpdate() {
+  if (Date.now() - lastUpd < 600000) return;
+  lastUpd = Date.now();
+  try {
+    const m = /app\.js\?v=([\w.-]+)/.exec(await (await fetch("index.html", { cache: "no-cache" })).text());
+    if (!m || m[1] === VERSION || sessionStorage.getItem("kasse_upd") === m[1] || activeTab !== "eintragen" || Object.keys(cart).length || modalOpen()) return;
+    sessionStorage.setItem("kasse_upd", m[1]);
+    location.reload();
+  } catch (e) {}
 }
 
 function setTab(t) {
@@ -1085,7 +1414,8 @@ function renderEintragen() {
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
-    ${session.role === "guest" ? "" : lowNotice()}
+    ${obBanner()}
+    ${session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
@@ -1095,7 +1425,7 @@ function renderEintragen() {
     <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
-      ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout()">Abmelden</button>` : ""}
+      ${session.role === "guest" ? `<button style="margin-top:8px" onclick="logout(true)">Abmelden</button>` : ""}
     </div>`;
   checkPopups();
 }
@@ -1144,7 +1474,7 @@ function renderBroetchen() {
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht heute</h2>
-    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
+    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}${oldEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
     <div class="ov3">
       <div class="box"><div class="rr">${names.map(n => `<div><span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
@@ -1170,22 +1500,21 @@ async function shareList() {
 }
 
 // ----- TAB: KONTO -----
-const pendingDayCard = pending => pending ? `
+const payBtns = (key, yes) => `
+      <button class="ok" onclick="respond('${esc(key)}', true)">✔ ${yes} &amp; bezahlen</button>
+      <button class="bad" onclick="respond('${esc(key)}', false)">✘ Ablehnen</button>`;
+const pendingDayCard = ({ e, date, key }) => `
     <div class="card pending">
-      <h3>Tagesabschluss bestätigen</h3>
-      <div class="mut" style="margin:-6px 0 8px">gepusht von ${esc(pending.pushedBy)}</div>
-      ${itemRows(pending)}
-      <div class="row sum"><b>Summe</b><b>${eur(sum(pending))}</b></div>
-      <button class="ok" onclick="respond(true)">✔ Zustimmen &amp; bezahlen</button>
-      <button class="bad" onclick="respond(false)">✘ Ablehnen</button>
-    </div>` : "";
+      <h3>Tagesabschluss 24er ${dLabel(date)}</h3>
+      <div class="mut" style="margin:-6px 0 8px">von ${esc(e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy)}</div>
+      ${itemRows(e)}
+      <div class="row sum"><b>Summe</b><b>${eur(sum(e))}</b></div>${payBtns(key, "Zustimmen")}
+    </div>`;
 const invoiceCard = i => `
     <div class="card pending">
-      <h3>Rechnung bestätigen</h3>
+      <h3>${i.ref ? "Korrigierte Rechnung" : "Rechnung bestätigen"}</h3>
       <div class="mut" style="margin:-6px 0 8px">von ${esc(i.createdBy)}</div>
-      <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>
-      <button class="ok" onclick="respondInvoice(${i.id}, true)">✔ Bestätigen &amp; bezahlen</button>
-      <button class="bad" onclick="respondInvoice(${i.id}, false)">✘ Ablehnen</button>
+      <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>${payBtns("inv:" + i.id, "Bestätigen")}
     </div>`;
 
 // Pop-up auf der Startseite: offene Zahlungen (Tagesabschluss / Rechnungen)
@@ -1194,7 +1523,7 @@ function pickUser(id) {
   const div = document.createElement("div");
   div.id = "notice"; div.className = "modal"; div.style.zIndex = 60;
   div.onclick = e => { if (e.target === div) div.remove(); };
-  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0;text-align:center">Benutzer wählen</h2><div class="pkg">${(window._users || []).map(u => `<button class="pk" data-g="${esc(u.github)}" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div><button class="bad" onclick="document.querySelector('#notice').remove()">Abbrechen</button></div></div>`;
+  div.innerHTML = `<div class="sheet"><div class="card"><h2 style="margin-top:0;text-align:center">Benutzer wählen</h2><div class="pkg">${[...allUsers].filter(u => u.role !== "guest").sort((a, b) => (a.name || "").localeCompare(b.name || "", "de")).map(u => `<button class="pk" data-g="${esc(u.github)}" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div><button class="bad" onclick="document.querySelector('#notice').remove()">Abbrechen</button></div></div>`;
   div.querySelectorAll(".pk").forEach(b => b.onclick = () => { document.getElementById(id).value = b.dataset.g; document.getElementById(id + "-b").textContent = b.dataset.n; div.remove(); });
   document.body.appendChild(div);
 }
@@ -1202,14 +1531,13 @@ function showNotice(title, text, okJs = "") {
   const old = document.querySelector("#notice"); if (old) old.remove();
   const div = document.createElement("div");
   div.id = "notice"; div.className = "modal"; div.style.zIndex = 60;
-  div.innerHTML = `<div class="sheet"><div class="card" style="text-align:center"><h2 style="margin-top:0">${title}</h2><div style="font-size:17px;line-height:1.6">${text}</div><button class="primary" onclick="${okJs}document.querySelector('#notice').remove()">OK</button></div></div>`;
+  div.innerHTML = `<div class="sheet"><div class="card" style="text-align:center"><h2 style="margin-top:0">${title}</h2><div style="font-size:17px;line-height:1.6">${text}</div><button class="primary" onclick="${okJs}document.querySelector('#notice').remove();showPendingPopup()">OK</button></div></div>`;
   document.body.appendChild(div);
 }
 // Gutschriften beim Begünstigten: einmal als Pop-up anzeigen, dann als gesehen markieren
 async function ackCredits(ids) {
   try {
-    await updateJson("credits.json", list => { (Array.isArray(list) ? list : []).forEach(c => { if (ids.includes(c.id)) c.seenAt = new Date().toISOString(); }); return list; }, "Gutschrift gesehen – " + session.name);
-    await loadData(); render();
+    await updateJsonRaw("credits.json", list => { (Array.isArray(list) ? list : []).forEach(c => { if (ids.includes(c.id)) c.seenAt = new Date().toISOString(); }); return list; }, "Gutschrift gesehen – " + session.name);
   } catch (e) {}
 }
 async function showCreditNotice() {
@@ -1220,7 +1548,7 @@ async function showCreditNotice() {
   let bal = session.user.balance;
   try { const f = await readJson("users.json"); const u = f && f.data.find(x => x.github === session.github); if (u) bal = u.balance; } catch (e) {}
   const total = list.reduce((a, c) => a + c.amount, 0);
-  showNotice("Gutschrift", list.map(c => `<b class="pos">+${eur(c.amount)}</b><br><span class="mut">${esc(c.text)}</span>`).join("<br><br>") + `<br><br>Aktuelles Guthaben: <b class="${balClass(bal)}">${eur(bal)}</b>`, `ackCredits([${list.map(c => c.id).join(",")}]);`);
+  showNotice(list.some(c => c.amount < 0) ? "Kontobewegung" : "Gutschrift", list.map(c => `<b class="${c.amount < 0 ? "neg" : "pos"}">${crAmt(c)}</b><br><span class="mut">${esc(c.text)}</span>`).join("<br><br>") + `<br><br>Aktuelles Guthaben: <b class="${balClass(bal)}">${eur(bal)}</b>`, `ackCredits([${list.map(c => c.id).join(",")}]);`);
 }
 let lastPopupCheck = 0;
 function checkPopups() {
@@ -1230,23 +1558,29 @@ function checkPopups() {
   showPendingPopup();
   showCreditNotice();
 }
-let popupLater = false;
+const popupLater = new Set();   // mit "Später" weggeklickt; Neues erscheint trotzdem
+let popupKeys = [];
 function removePopup() { const p = document.querySelector("#popup"); if (p) p.remove(); }
-function closePopup() { popupLater = true; removePopup(); }
-async function showPendingPopup() {
-  removePopup();
-  if (popupLater || !session || activeTab !== "eintragen" || session.mustChangePin) return;
-  let inv = [];
-  try { inv = (await loadInvoices()).filter(i => i.user === session.github && i.status === "pending"); } catch (e) {}
-  const pending = (todayFile.entries || []).find(e => e.user === session.github && e.status === "pushed");
-  if (!pending && !inv.length) return;
-  if (activeTab !== "eintragen" || !session || document.querySelector("#popup")) return;
+function closePopup() { popupKeys.forEach(k => popupLater.add(k)); removePopup(); }
+function showPendingPopup() {
+  if (!session || session.role === "guest" || session.mustChangePin || modalOpen()) return;
+  const mine = activeTab === "eintragen" ? myPushed().filter(x => !popupLater.has(x.key)) : [];
+  const inv = activeTab === "eintragen" ? myPendingInv().filter(i => !popupLater.has("inv:" + i.id)) : [];
+  const dec = isStaff() && activeTab !== "kasse" && !document.querySelector("input:focus") ? declinedList().filter(d => !popupLater.has(d.ref)) : [];   // Meldung an den Kassierer
+  if (!mine.length && !inv.length && !dec.length) return;
+  popupKeys = [...mine.map(x => x.key), ...inv.map(i => "inv:" + i.id), ...dec.map(d => d.ref)];
   const div = document.createElement("div");
   div.id = "popup"; div.className = "modal";
-  div.innerHTML = `<div class="sheet"><h2 style="margin-top:0">Offene Zahlung</h2>${pendingDayCard(pending)}${inv.map(invoiceCard).join("")}<button onclick="closePopup()">Später</button></div>`;
+  div.innerHTML = `<div class="sheet">${dec.length ? `<div class="card pending"><h3>Abgelehnt</h3>${dec.map(d => `<div class="row"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div>`).join("")}<button class="primary" onclick="closePopup();setTab('kasse')">Zur Kasse: korrigieren</button></div>` : ""}${mine.length || inv.length ? `<h2 style="margin-top:0">Offene Zahlung</h2>` : ""}${mine.map(pendingDayCard).join("")}${inv.map(invoiceCard).join("")}<button onclick="closePopup()">Später</button></div>`;
   document.body.appendChild(div);
 }
 
+const oldEntriesHtml = () => listBy(e => e.user === session.github && unresolved(e)).filter(x => x.date !== todayFile.date).map(({ e, date }) => `
+    <div class="card">
+      <div class="row" style="padding-top:0"><span class="l"><b>24er ${dLabel(date)}</b></span>${chip(e.status)}</div>
+      ${itemRows(e)}
+      <div class="row sum" style="border-top:1px solid #fff;border-bottom:0"><b>Summe</b><b>${eur(sum(e))}</b></div>
+    </div>`).join("");
 function myEntriesHtml() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   return my.length ? my.map(e => `
@@ -1256,27 +1590,13 @@ function myEntriesHtml() {
       <div class="row sum" style="border-top:1px solid #fff;border-bottom:0"><span class="l"><b>Summe</b></span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm" style="visibility:hidden" tabindex="-1">−1</button>` : ""}</div>
     </div>`).join("") : `<div class="card mut">Noch nichts bestellt.</div>`;
 }
-async function renderKonto() {
-  const my = (todayFile.entries || []).filter(e => e.user === session.github);
-  const pending = my.find(e => e.status === "pushed");
+function renderKonto() {
   const bal = session.user.balance;
-  const invoices = (await loadInvoices()).filter(i => i.user === session.github).reverse();
-  const pendingInv = invoices.filter(i => i.status === "pending");
-
-  const pendingHtml = pendingDayCard(pending);
-  const invoiceHtml = pendingInv.map(invoiceCard).join("");
-
-  const doneInv = invoices.filter(i => i.status !== "pending").slice(0, 5);
-  const invListHtml = false ? `<h2 style="margin-top:26px">Rechnungen</h2><div class="card">${doneInv.map(i => `<div class="row"><span class="l">${esc(i.text)}<small>${new Date(i.createdAt).toLocaleDateString("de-DE")}</small></span><span style="text-align:right"><b>${eur(i.amount)}</b><br>${chip(i.status)}</span></div>`).join("")}</div>` : "";
-
-
-
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
     <div class="kpi big" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
-    ${invoiceHtml}
-    ${pendingHtml}
-    ${invListHtml}
+    ${myPendingInv().map(invoiceCard).join("")}
+    ${myPushed().map(pendingDayCard).join("")}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
@@ -1286,13 +1606,14 @@ async function renderKonto() {
       <button class="primary" onclick="saveMyPhone()">Speichern</button>
     </div>
     <div class="card"><h3>Angemeldet als ${esc(session.name)}</h3>
-      <button class="bad" style="margin-top:0" onclick="logout()">Abmelden</button>
+      <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
     </div>`;
 }
 
 // ----- TAB: HISTORIE -----
 const hhmm = iso => { try { return iso ? new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : ""; } catch (e) { return ""; } };
 const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const resLabel = r => r.how === "corrected" ? "neu berechnet" : "erledigt";
 let histScope = "mine";
 async function renderHistorie() {
   const main = document.querySelector("#main");
@@ -1307,9 +1628,7 @@ async function renderHistorie() {
 
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
-  for (const f of files.slice(0, 30)) {
-    const day = await loadDayFile(f);
-    if (!day) continue;
+  for (const day of (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean)) {
     days[day.date] = { entries: isUser ? day.entries.filter(e => e.user === session.github) : day.entries, credits: [] };
   }
   for (const c of credits) {
@@ -1328,9 +1647,9 @@ async function renderHistorie() {
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${statusLabel(e.status)}</span>${e.status === "approved" && e.respondedAt ? `<small class="tm">${hhmm(e.respondedAt)}</small>` : ""}</span></div>` })),
-      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><span class="chip ${iv.status}">${iv.status === "approved" ? "✔ bezahlt" : "✘ abgelehnt"}</span><small class="tm">${hhmm(iv.respondedAt)}</small></span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${c.kind === "topup" ? "Aufladung" : "Gutschrift: " + esc(c.text)}</span><span class="hr"><span class="chip approved">+ aufs Konto</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
+      ...entries.map(e => ({ t: e.respondedAt || e.createdAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${e.status === "pushed" ? "wartet" : statusLabel(e.status)}</span>${e.resolved ? `<small class="tm">${resLabel(e.resolved)}</small>` : ""}${e.status === "approved" && e.respondedAt ? `<small class="tm">${hhmm(e.respondedAt)}</small>` : ""}</span></div>` })),
+      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><span class="chip ${iv.status}">${statusLabel(iv.status)}</span><small class="tm">${iv.resolved ? resLabel(iv.resolved) : hhmm(iv.respondedAt)}</small></span></div>` })),
+      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${esc(crText(c))}</span><span class="hr"><span class="chip ${c.amount < 0 ? "declined" : "approved"}">${c.amount < 0 ? "− vom Konto" : "+ aufs Konto"}</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>
@@ -1345,6 +1664,7 @@ async function renderStatistik() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Statistik</h2>${loading("Lade Daten (letzte 90 Tage) …")}`;
   window._statAll = (await loadAllDays(90)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!main.isConnected) return;   // Tab inzwischen gewechselt
   drawStatistik();
 }
 let statRange = "today";
@@ -1395,10 +1715,10 @@ function drawStatistik() {
 }
 
 // ----- TAB: KASSIERER -----
-// Betragsfeld: ab der 3. Ziffer setzt sich das Komma automatisch vor die letzten zwei Ziffern (150 → 1,50)
+// Betragsfeld wie an der Kasse: die letzten zwei Ziffern sind immer Cent (5 → 0,05 · 150 → 1,50 · 2000 → 20,00)
 function fmtMoney(el) {
-  const d = el.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
-  el.value = d.length >= 3 ? d.slice(0, -2) + "," + d.slice(-2) : d;
+  const z = el.value.replace(/\D/g, ""), d = z.replace(/^0+/, "").slice(0, 7);
+  el.value = d ? d.padStart(3, "0").replace(/(\d\d)$/, ",$1") : z && el.value.length !== 3 ? "0,00" : "";
 }
 
 // ----- ARTIKEL & PREISE (für Kassierer/Admin, ohne Code) -----
@@ -1455,8 +1775,7 @@ async function cfgSave() {
   }
   out.extras = ex;
   try {
-    await updateJson("config.json", () => out, "Artikel & Preise geändert von " + session.name);
-    config = out;
+    config = await updateJson("config.json", c => ({ ...(c || {}), rolls: out.rolls, meals: out.meals, snacks: out.snacks, drinks: out.drinks, extras: out.extras }), "Artikel & Preise geändert von " + session.name);
     try { await syncGuestConfig(); } catch (e) { alert("Hinweis: Preise konnten nicht ins Gast-Repo übernommen werden (" + e.message + ")."); }
     alert("Gespeichert.");
     renderKasse();
@@ -1469,90 +1788,125 @@ async function loadCredits() {
   return f && Array.isArray(f.data) ? f.data : [];
 }
 async function creditUser() {
-  const gh_ = $("#cr-user").value;
-  const amount = parseFloat(String($("#cr-amt").value).replace(",", "."));
+  const id = $("#cr-user").value;
+  const amount = r2(parseFloat(String($("#cr-amt").value).replace(",", ".")));
   const text = $("#cr-txt").value.trim();
-  if (!gh_) return alert("Bitte einen Benutzer wählen.");
-  if (!amount || amount <= 0 || isNaN(amount)) return alert("Bitte einen gültigen Betrag eingeben.");
+  if (!id) return alert("Bitte einen Benutzer wählen.");
+  if (!(amount > 0)) return alert("Bitte einen gültigen Betrag eingeben.");
   if (!text) return alert("Bitte einen Text eingeben (z. B. Einkauf Edeka).");
-  const u = (window._users || []).find(x => x.github === gh_);
-  if (!confirm(eur(amount) + " dem Konto von " + (u ? u.name : gh_) + " gutschreiben?\n(" + text + ")")) return;
-  const btn = $("#cr-btn"); if (btn) { btn.disabled = true; btn.textContent = "Buche …"; }
-  try {
-    await updateJson("users.json", users => {
-      const x = users.find(v => v.github === gh_);
-      if (!x) throw new Error("Benutzer nicht gefunden.");
-      x.balance = Math.round(((x.balance || 0) + amount) * 100) / 100;
-      return users;
-    }, "Gutschrift " + eur(amount) + " für " + gh_ + " (" + text + ")");
-    await updateJson("credits.json", list => {
-      list = Array.isArray(list) ? list : [];
-      list.push({ id: Date.now(), user: gh_, name: u ? u.name : gh_, text, amount, by: session.name, at: new Date().toISOString() });
-      return list;
-    }, "Gutschrift-Protokoll: " + (u ? u.name : gh_));
-  } catch (e) {
-    if (btn) { btn.disabled = false; btn.textContent = "Gutschreiben"; }
-    return alert("Gutschrift fehlgeschlagen: " + e.message);
-  }
-  await loadData();
-  alert(eur(amount) + " wurden " + (u ? u.name : gh_) + " gutgeschrieben.");
-  renderKasse();
+  const u = userBy(id), name = u ? u.name : id;
+  if (!confirm(eur(amount) + " dem Konto von " + name + " gutschreiben?\n(" + text + ")")) return;
+  await moveMoney({ id: newId(), user: id, name, text, amount, by: session.name, at: new Date().toISOString() }, "Gutschrift " + eur(amount) + " für " + name + " (" + text + ")", "Gutgeschrieben");
 }
 
-// ----- LIVE-STATUS (Kassierer): wer hat bezahlt? Aktualisiert sich selbst alle 15 s -----
-let liveTimer = null;
-const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } };
-function liveHtml(entries, invs) {
+// ----- LIVE-STATUS (Kassierer): wer hat bezahlt? Aktualisiert sich über tick() alle 15 s -----
+function liveHtml() {
+  const today = todayFile.date;
+  const invs = allInv.filter(i => i.status === "pending" || (i.status !== "withdrawn" && shiftOf(i.respondedAt || i.createdAt) === today));
   const rows = [
-    ...entries.filter(e => e.status !== "open" || true).map(e => ({ name: e.name || e.user, text: "", amount: sum(e), status: e.status, wa: e.status === "pushed" ? waBtn(byId(e.user), `Hallo ${e.name || e.user}, dein Tagesabschluss vom ${dayStr().slice(8)}.${dayStr().slice(5, 7)}. (${eur(sum(e))}) wartet auf deine Zustimmung in der Kasse-App: ${appUrl()}`) : "" })),
-    ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status }))
+    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
+    ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
   if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
-  const paid = rows.filter(r => r.status === "approved").reduce((a, r) => a + r.amount, 0);
-  const wait = rows.filter(r => r.status === "pushed" || r.status === "pending").reduce((a, r) => a + r.amount, 0);
-  const open = rows.filter(r => r.status === "open").reduce((a, r) => a + r.amount, 0);
+  const tot = (...st) => rows.filter(r => st.includes(r.status)).reduce((a, r) => a + r.amount, 0);
   const order = { pushed: 0, pending: 0, open: 1, declined: 2, approved: 3 };
   rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name, "de"));
+  const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}${r.res ? `<small class="mut" style="display:block">${resLabel(r.res)}</small>` : ""}</span><b class="am">${eur(r.amount)}</b></div>`;
+  const pd = rows.filter(r => r.status === "approved");
   return `<div class="kpis three-k" style="margin:0 0 6px">
-      <div class="kpi"><b class="pos">${eur(paid)}</b><span>bezahlt</span></div>
-      <div class="kpi"><b class="warn">${eur(wait)}</b><span>wartet</span></div>
-      <div class="kpi"><b>${eur(open)}</b><span>noch offen</span></div></div>` +
-    (() => {
-      const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}</span><b class="am">${eur(r.amount)}</b></div>`;
-      const pd = rows.filter(r => r.status === "approved");
-      return rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "");
-    })() +
-    `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date().toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
+      <div class="kpi"><b class="pos">${eur(tot("approved"))}</b><span>bezahlt</span></div>
+      <div class="kpi"><b class="warn">${eur(tot("pushed", "pending"))}</b><span>wartet</span></div>
+      <div class="kpi"><b>${eur(tot("open"))}</b><span>noch offen</span></div></div>` +
+    rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud" ${openG.pd ? "open" : ""} ontoggle="openG.pd=this.open"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "") +
+    `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date(lastLoad || Date.now()).toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
 }
-async function refreshLive() {
-  const box = document.querySelector("#live-box");
-  if (!box || !session) return;
-  try {
-    const t = await readJson(dayPath());
-    const today = dayStr();
-    const all = (t && t.data && t.data.entries) || [];
-    const entries = all.filter(e => !e.guest);
-    todayFile = { date: today, entries: all };
-    const invs = (await loadInvoices()).filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === today);
-    const b2 = document.querySelector("#live-box");
-    if (b2) b2.innerHTML = liveHtml(entries, invs);
-  } catch (e) { /* nächster Versuch beim nächsten Takt */ }
+const pushHtml = () => { const n = openList().length; return `<button class="primary" style="margin-top:0" ${n ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${n} offen)</button>`; };
+function waHtml() {
+  const pushed = pushedList(), today = todayFile.date;
+  if (!pushed.length) return "";
+  const sent = x => window._sent[x.user + x.key], lab = x => esc(x.e.name || x.user) + (x.date !== today ? " (" + dLabel(x.date) + ")" : "");
+  const todo = pushed.filter(x => !sent(x) && hasPhone(userBy(x.user))), nophone = pushed.filter(x => !hasPhone(userBy(x.user)));
+  return `<div class="card" style="margin-top:18px"><h3>Offene Beträge per WhatsApp senden</h3>
+        <button class="primary" style="margin-top:0" onclick="sendGroup()">An Gruppe / Chat senden (eine Nachricht für alle)</button>
+        <div class="mut" style="margin:6px 0 12px">WhatsApp öffnet sich, dort wählst du die Gruppe. In der Nachricht stehen alle Namen mit Beträgen. <u onclick="copyGroup()" style="cursor:pointer">Text kopieren</u></div>
+        <div class="mut" style="margin-bottom:6px">Oder einzeln:</div>
+        <button ${todo.length ? 'onclick="sendNext()"' : "disabled"}>${todo.length ? "Nächste Nachricht: " + lab(todo[0]) + " (" + eur(sum(todo[0].e)) + ") – " + todo.length + " offen" : "Alle Nachrichten geöffnet"}</button>
+        <div class="mut" style="margin:6px 0">Pro Tipp öffnet sich WhatsApp für eine Person. Dort nur noch auf Senden tippen, zurück zur App und erneut tippen.</div>
+        ${pushed.map(x => `<div class="row"><span class="l"><b>${lab(x)}</b><small>${eur(sum(x.e))}${sent(x) ? " · geöffnet ✔" : ""}</small></span><span>${waBtn(userBy(x.user), dayMsg(x.e, x.date))}</span></div>`).join("")}
+        ${nophone.length ? `<div class="mut">Ohne Handynummer: ${nophone.map(lab).join(", ")}</div>` : ""}</div>`;
 }
-function startLive() {
-  stopLive();
-  liveTimer = setInterval(() => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); }, 15000);
-  document.onvisibilitychange = () => { if (!document.hidden && activeTab === "kasse" && session) refreshLive(); };
+// Nur die Anzeigen im Kasse-Tab auffrischen (Eingabefelder und aufgeklappte Bereiche bleiben unberührt)
+const kasseBox = { "ob-box": () => obBanner(), "dec-box": () => declinedHtml(), "live-box": () => liveHtml(), "guest-box": () => guestCard(), "push-box": () => pushHtml(), "wa-box": () => waHtml(), "cash-kpi": () => cashKpi() };
+const boxHtml = {};
+function updateKasse() {
+  for (const id in kasseBox) {
+    const b = document.getElementById(id);
+    if (!b || (id === "guest-box" && b.querySelector("#gqr-box svg"))) continue;   // angezeigten QR-Code nicht zuklappen
+    const h = kasseBox[id]();
+    if (boxHtml[id] !== h) { b.innerHTML = h; boxHtml[id] = h; }
+  }
+  updateBadge();
+}
+
+// ----- BARKASSE: Soll-Bestand = letzte Zählung + Aufladungen + Gäste bar − Auszahlungen ± Entnahmen/Einlagen (cash.json) -----
+let cashList = [], creditList = [];
+const cashLoad = async () => { const [f, c] = await Promise.all([readJson("cash.json"), loadCredits()]); cashList = f && Array.isArray(f.data) ? f.data : []; creditList = c; };
+function cashState() {
+  const base = cashList.filter(x => x.kind === "count").sort((a, b) => String(a.at).localeCompare(String(b.at))).pop();
+  if (!base) return null;
+  const after = t => String(t) > base.at, add = (l, f) => r2(l.reduce((a, x) => a + f(x), 0));
+  const up = add(creditList.filter(c => c.kind === "topup" && after(c.at)), c => c.amount);
+  const out = add(creditList.filter(c => c.kind === "payout" && after(c.at)), c => c.amount);
+  const guest = add([...dayCash, ...cashOf(todayFile)].filter(x => after(x[0])), x => x[1]);
+  const move = add(cashList.filter(c => c.kind === "move" && after(c.at)), c => c.amount);
+  return { base, up, out, guest, move, soll: r2(base.amount + up + out + guest + move) };
+}
+function cashKpi() {
+  const c = cashState(), sg = n => (n < 0 ? "−" : "+") + eur(Math.abs(n));
+  if (!c) return `<div class="mut" style="margin:6px 0">Noch nicht gezählt. Bargeld zählen und eintragen, ab dann rechnet die App den Soll-Bestand mit.</div>`;
+  const row = (t, n) => n ? `<div class="row"><span class="l">${t}</span><b class="${n < 0 ? "neg" : "pos"}">${sg(n)}</b></div>` : "";
+  return `<div class="kpi" style="background:none;padding:8px"><b>${eur(c.soll)}</b><span>müssten in der Kasse sein</span></div>
+    <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Auszahlungen", c.out)}${row("Entnahmen / Einlagen", c.move)}`;
+}
+const cashHtml = () => `<details class="card ud"><summary><span class="un">Barkasse</span></summary><div id="cash-kpi">${cashKpi()}</div>
+      <label for="ca-amt">Gezählter Bestand in €</label>
+      <div class="eig"><input id="ca-amt" type="text" inputmode="numeric" placeholder="0,00" oninput="fmtMoney(this)"><button class="primary" onclick="saveCount()">Zählung speichern</button></div>
+      <label for="cm-txt">Entnahme oder Einlage (z.B. Einkauf aus der Barkasse)</label>
+      <input id="cm-txt" placeholder="Zweck">
+      <div class="eig duo"><input id="cm-amt" type="text" inputmode="numeric" placeholder="0,00" oninput="fmtMoney(this)"><button onclick="saveMove(-1)">Entnahme</button><button onclick="saveMove(1)">Einlage</button></div>
+      ${cashList.length ? `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Einträge</b></div>` + cashList.slice(-5).reverse().map(x => `<div class="row one"><b class="n">${x.kind === "count" ? "Zählung" : x.amount < 0 ? "Entnahme" : "Einlage"}</b><small class="t">${x.kind === "count" ? (x.diff == null ? "erste Zählung" : x.diff ? "Differenz " + (x.diff < 0 ? "−" : "+") + eur(Math.abs(x.diff)) : "stimmt") : esc(x.text)} · ${dm(x.at)}</small><b>${eur(Math.abs(x.amount))}</b></div>`).join("") : ""}
+    </details>`;
+async function saveCash(rec, msg) {
+  try { cashList = await commitOp({ id: rec.id, kind: "bar", rec, msg }) || cashList; }
+  catch (e) { alert(e.unsure ? "Die Verbindung ist abgebrochen. Der Eintrag wird automatisch geprüft und nachgeholt, bitte nicht nochmal eingeben." : "Nicht gespeichert: " + e.message); if (!e.unsure) return; }
+  render();
+}
+async function saveCount() {
+  const raw = $("#ca-amt").value.trim(), amount = raw === "" ? NaN : r2(parseFloat(raw.replace(",", ".")));
+  if (isNaN(amount)) return alert("Bitte den gezählten Bestand eintragen.");
+  busyN++; showBusy("Wird geprüft …");
+  try { await loadData(); await cashLoad(); } catch (e) { return alert("Nicht gespeichert: " + e.message); } finally { busyN--; hideBusy(); }
+  const c = cashState(), diff = c ? r2(amount - c.soll) : null;
+  if (!confirm(`Gezählt: ${eur(amount)}` + (c ? `\nSoll: ${eur(c.soll)}\nDifferenz: ${diff < 0 ? "−" : diff > 0 ? "+" : ""}${eur(Math.abs(diff))}` : "") + "\nAls neuen Stand speichern?")) return;
+  await saveCash({ id: newId(), kind: "count", amount, ...(c ? { soll: c.soll, diff } : {}), by: session.name, at: new Date().toISOString() }, "Barkasse gezählt: " + eur(amount));
+}
+async function saveMove(sign) {
+  const amount = r2(parseFloat($("#cm-amt").value.replace(",", "."))), text = $("#cm-txt").value.trim();
+  if (!(amount > 0)) return alert("Bitte gültigen Betrag eingeben.");
+  if (!text) return alert("Bitte den Zweck eingeben (z.B. Einkauf Netto).");
+  if (!confirm(`${sign < 0 ? "Entnahme" : "Einlage"} ${eur(amount)} (${text}) buchen?`)) return;
+  await saveCash({ id: newId(), kind: "move", amount: sign * amount, text, by: session.name, at: new Date().toISOString() }, `Barkasse ${sign < 0 ? "Entnahme" : "Einlage"} ${eur(amount)}: ${text}`);
 }
 
 // ----- GÄSTE beim Kassierer: offene Beträge bar kassieren, Gast-QR-Code -----
 const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function guestCard() {
   if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
-  const today = dayStr();
-  const list = guests.filter(g => gActive(g) || gOpenSum(g) > 0 || (g.orders || []).some(o => o.status === "paid" && (o.paidAt || "").slice(0, 10) === today));
+  const today = dayStr(), day = isoDay(new Date()), paidNow = o => o.status === "paid" && o.paidAt && (o.date === today || isoDay(new Date(o.paidAt)) === day);
+  const list = guests.filter(g => gActive(g) || gOpenSum(g) > 0 || (g.orders || []).some(paidNow));
   const rows = list.map(g => {
     const open = gOpenSum(g);
-    const paid = (g.orders || []).filter(o => o.status === "paid" && (o.paidAt || "").slice(0, 10) === today).reduce((a, o) => a + sum(o), 0);
+    const paid = (g.orders || []).filter(paidNow).reduce((a, o) => a + sum(o), 0);
     const items = gOpenOrders(g).map(o => (o.date !== today ? o.date.split("-").reverse().slice(0, 2).join(".") + ".: " : "") + itemsText(o)).join(" · ");
     return `<div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${gActive(g) ? "aktiv bis " + dm(g.until) : "abgelaufen"}${items ? " · " + items : ""}</small></span>${open > 0
       ? `<b>${eur(open)}</b><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button>`
@@ -1564,28 +1918,39 @@ function guestCard() {
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
 async function settleGuest(id) {
-  const g = guests.find(x => x.id === id);
-  if (!g) return;
-  const total = gOpenSum(g);
-  if (!total || !confirm(gName(g) + ": " + eur(total) + " bar kassiert?")) return;
-  busyN++; showBusy("Zahlung wird verbucht …");
-  try {
-    const now = new Date().toISOString();
-    // 1. im Gast-Repo als bezahlt markieren (danach bucht der Gast in eine neue Bestellung)
-    await updateJsonRaw("guests.json", list => {
-      const x = (list || []).find(v => v.id === id);
-      if (!x) throw new Error("Gast nicht mehr vorhanden.");
-      gOpenOrders(x).forEach(o => { o.status = "paid"; o.paidAt = now; o.paidBy = session.name; o.logged = false; });
-      return list;
-    }, "Gast bar bezahlt: " + gName(g) + " " + eur(total), CFG.guestRepo);
-    // 2. im Kassenbuch Kasse_data protokollieren
-    await loadGuests();
-    await logPaidGuests();
-    await loadData();
-  } catch (err) {
-    alert("Fehler: " + err.message + "\nBeim nächsten Öffnen der App wird die Protokollierung automatisch nachgeholt.");
-  } finally { busyN--; hideBusy(); }
-  render();
+  const again = "\nBeim nächsten Laden wird das Kassenbuch automatisch nachgetragen.";
+  let paid = false;
+  await act("Kassieren", async () => {
+    busyN++; showBusy("Wird geprüft …");
+    try { await loadGuests(true); } finally { busyN--; hideBusy(); }   // neueste Bestellungen
+    const g = guests.find(x => x.id === id);
+    if (!g) throw bizErr("Gast nicht mehr vorhanden.");
+    const total = gOpenSum(g), key = o => o.createdAt, was = gOpenOrders(g).map(key);
+    if (!total) throw bizErr(gName(g) + " hat nichts mehr offen – wurde schon kassiert.");
+    if (!confirm(gName(g) + ": " + eur(total) + " bar kassiert?")) return;
+    busyN++; showBusy("Zahlung wird verbucht …");
+    try {
+      const now = new Date().toISOString();
+      // 1. im Gast-Repo als bezahlt markieren (danach bucht der Gast in eine neue Bestellung)
+      guests = await updateJsonRaw("guests.json", list => {
+        const x = (list || []).find(v => v.id === id);
+        if (!x) throw bizErr("Gast nicht mehr vorhanden.");
+        if ((x.orders || []).some(o => o.paidAt === now)) return SKIP;   // eigener Versuch wurde schon gespeichert
+        const open = gOpenOrders(x);
+        if (!open.length) throw bizErr(gName(g) + " wurde gerade schon von jemand anderem kassiert.");
+        if (gOpenSum(x) !== total || open.some(o => !was.includes(key(o)))) throw bizErr(gName(g) + " hat gerade nachbestellt: jetzt " + eur(gOpenSum(x)) + " statt " + eur(total) + ". Es wurde noch nichts verbucht, bitte neu kassieren.");
+        open.forEach(o => { o.status = "paid"; o.paidAt = now; o.paidBy = session.name; o.logged = false; });
+        return list;
+      }, "Gast bar bezahlt: " + gName(g) + " " + eur(total), CFG.guestRepo) || guests;
+      paid = true;
+      // 2. im Kassenbuch Kasse_data protokollieren
+      await logPaidGuests();
+      await loadData();
+    } catch (e) {
+      if (paid) throw bizErr("Bezahlt ist gespeichert, aber das Kassenbuch fehlt noch (" + e.message + ")." + again);
+      throw e;
+    } finally { busyN--; hideBusy(); }
+  });
 }
 let gqrTimer = null;
 function toggleGuestQr() {
@@ -1640,36 +2005,21 @@ async function toggleSunday() {
 async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kasse</h2>${loading("Lade …")}`;
-  await Promise.all([loadGuests(), loadGuestTok()]);
-  const usersFile = await readJson("users.json");
-  const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest").sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
+  await Promise.all([loadGuestTok(), cashLoad(), Date.now() - lastFull > 3000 ? loadData() : null]);
+  if (!main.isConnected || !session) return;
+  const users = allUsers.filter(u => u.role !== "guest").sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
   window._users = users;
-  const invoices = (await loadInvoices()).reverse();
-  const entries = (todayFile.entries || []).filter(e => !e.guest);
-  const openCount = entries.filter(e => e.status === "open").length;
-  const [y, m, d] = dayStr().split("-");
-  const byId = id => users.find(u => u.github === id);
+  const invoices = [...allInv].reverse(), byId = userBy;
 
   main.innerHTML = `
     <h2>Kasse</h2>
-    <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box">${liveHtml(entries, invoices.filter(i => i.status === "pending" || (i.respondedAt || i.createdAt || "").slice(0, 10) === dayStr()))}</div></div>
-    ${guestCard()}
-    <button class="primary" style="margin-top:0" ${openCount ? 'onclick="pushDay()"' : "disabled"}>Tagesabschluss pushen (${openCount} offen)</button>
+    <div id="ob-box"></div>
+    <div id="dec-box"></div>
+    <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box"></div></div>
+    <div id="guest-box"></div>
+    <div id="push-box"></div>
     <div class="card"><div class="row" style="padding:0"><span class="l" style="flex:1;min-width:0;text-align:left"><b style="font-size:14px;white-space:nowrap">Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
-    ${(() => {
-      const pushed = entries.filter(e => e.status === "pushed");
-      if (!pushed.length) return "";
-      const todo = pushed.filter(e => !window._sent[e.user] && hasPhone(byId(e.user)));
-      const nophone = pushed.filter(e => !hasPhone(byId(e.user)));
-      return `<div class="card" style="margin-top:18px"><h3>Offene Beträge per WhatsApp senden</h3>
-        <button class="primary" style="margin-top:0" onclick="sendGroup()">An Gruppe / Chat senden (eine Nachricht für alle)</button>
-        <div class="mut" style="margin:6px 0 12px">WhatsApp öffnet sich, dort wählst du die Gruppe. In der Nachricht stehen alle Namen mit Beträgen. <u onclick="copyGroup()" style="cursor:pointer">Text kopieren</u></div>
-        <div class="mut" style="margin-bottom:6px">Oder einzeln:</div>
-        <button ${todo.length ? 'onclick="sendNext()"' : "disabled"}>${todo.length ? "Nächste Nachricht: " + esc(todo[0].name || todo[0].user) + " (" + eur(sum(todo[0])) + ") – " + todo.length + " offen" : "Alle Nachrichten geöffnet"}</button>
-        <div class="mut" style="margin:6px 0">Pro Tipp öffnet sich WhatsApp für eine Person. Dort nur noch auf Senden tippen, zurück zur App und erneut tippen.</div>
-        ${pushed.map(e => `<div class="row"><span class="l"><b>${esc(e.name || e.user)}</b><small>${eur(sum(e))}${window._sent[e.user] ? " · geöffnet ✔" : ""}</small></span><span>${waBtn(byId(e.user), dayMsg(e, d, m))}</span></div>`).join("")}
-        ${nophone.length ? `<div class="mut">Ohne Handynummer: ${nophone.map(e => esc(e.name || e.user)).join(", ")}</div>` : ""}</div>`;
-    })()}
+    <div id="wa-box"></div>
     ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
       ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : ""}
@@ -1682,19 +2032,20 @@ async function renderKasse() {
       <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
       ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
       </details>
-    <details class="ud sub-ud"><summary><span class="un">Aufladen</span></summary>
-    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“.</div>
+    <details class="ud sub-ud"><summary><span class="un">Aufladen / Auszahlen</span></summary>
+    <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“. „Auszahlen“ auch zum Korrigieren, wenn zu viel aufgeladen wurde.</div>
     ${users.map(u => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
-      <div class="eig"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="Betrag in €" oninput="fmtMoney(this)">
-        <button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button></div>
+      <div class="eig duo"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="z.B. 2000 = 20,00" oninput="fmtMoney(this)">
+        <button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button><button onclick="bookTopUp('${u.github}', true)">Auszahlen</button></div>
     </details>`).join("")}
     <div id="tu-list"></div>
     </details>
     </div>
-    <details class="card ud"><summary><span class="un">Rechnung</span></summary>
-      <div class="mut" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
+    ${cashHtml()}
+    <details class="card ud" id="inv-det"><summary><span class="un">Rechnung</span></summary>
+      <div class="mut" id="inv-corr" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
       <label for="inv-user">Benutzer</label>
       <input type="hidden" id="inv-user" value=""><button type="button" class="pickbtn" id="inv-user-b" onclick="pickUser('inv-user')">– wählen –</button>
       <label for="inv-amt">Betrag in €</label>
@@ -1703,7 +2054,7 @@ async function renderKasse() {
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
       <div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Rechnungen</b></div>
-      ${invoices.slice(0, 5).map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
+      ${invoices.filter((i, k) => k < 5 || i.status === "pending").map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"], withdrawn: ["", "zurück"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) + `<button class="sm bad xbtn" style="margin:0" title="Rechnung zurückziehen" onclick="withdrawInvoice(${i.id})">${mdi(MDI.close, 16)}</button>` : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
         </details>
     <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
@@ -1717,14 +2068,13 @@ async function renderKasse() {
       <div id="cr-list"></div>
     </details>
     <details class="card ud"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
+  for (const k in boxHtml) delete boxHtml[k];
+  updateKasse();
   cfgInit(); cfgRefresh();
-  startLive();
-  loadCredits().then(c => {
-    const el = document.querySelector("#cr-list");
-    if (el && c.some(x => x.kind !== "topup")) el.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + c.filter(x => x.kind !== "topup").slice(-5).reverse().map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(x.amount)}</b></div>`).join("");
-    const tl = document.querySelector("#tu-list"), tp = c.filter(x => x.kind === "topup").slice(-5).reverse();
-    if (tl && tp.length) tl.innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen</b></div>` + tp.map(x => `<div class="row one tu"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${new Date(x.at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b class="pos">+${eur(x.amount)}</b></div>`).join("");
-  }).catch(() => {});
+  const cr = creditList.filter(x => x.kind !== "topup" && x.kind !== "payout").slice(-5).reverse(), tp = creditList.filter(x => x.kind === "topup" || x.kind === "payout").slice(-5).reverse();
+  const day = iso => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  if (cr.length) $("#cr-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + cr.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${day(x.at)}</small><b>${eur(x.amount)}</b></div>`).join("");
+  if (tp.length) $("#tu-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen und Auszahlungen</b></div>` + tp.map(x => `<div class="row one tu"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${day(x.at)}</small><b class="${x.amount < 0 ? "neg" : "pos"}">${crAmt(x)}</b></div>`).join("");
 }
 
 function exportBalances() {
@@ -1754,10 +2104,11 @@ function toggleQr() {
 }
 
 async function resetAll() {
-  const days = $("#rs-days").checked, inv = $("#rs-inv").checked, bal = $("#rs-bal").checked;
-  if (!days && !inv && !bal) return alert("Nichts ausgewählt.");
-  const what = [days && "alle Buchungen und Tagesabschlüsse", inv && "alle Rechnungen", bal && "alle Guthaben (auf 0,00 €)"].filter(Boolean).join(", ");
-  if (!confirm("Wirklich löschen: " + what + "?\nDas kann nicht rückgängig gemacht werden.")) return;
+  const days = $("#rs-days").checked, inv = $("#rs-inv").checked, bal = $("#rs-bal").checked, crd = $("#rs-crd").checked;
+  if (!days && !inv && !bal && !crd) return alert("Nichts ausgewählt.");
+  const what = [days && "alle Buchungen und Tagesabschlüsse", inv && "alle Rechnungen", bal && "alle Guthaben (auf 0,00 €)", crd && "Aufladeverlauf und Barkasse"].filter(Boolean).join(", ");
+  const left = r2((days ? listBy(unresolved).reduce((a, x) => a + sum(x.e), 0) : 0) + (inv ? allInv.filter(i => i.status === "pending").reduce((a, i) => a + i.amount, 0) : 0));
+  if (!confirm("Wirklich löschen: " + what + "?" + (left > 0 ? "\nACHTUNG: Es sind noch " + eur(left) + " offen, die damit verloren gehen." : "") + "\nDas kann nicht rückgängig gemacht werden.")) return;
   if ((prompt("Zur Bestätigung RESET eingeben:") || "").trim().toUpperCase() !== "RESET") return alert("Abgebrochen.");
   try {
     if (days) {
@@ -1765,10 +2116,14 @@ async function resetAll() {
       for (const f of (res || []).filter(x => x.name.endsWith(".json"))) {
         await gh(`/repos/${CFG.owner}/${CFG.dataRepo}/contents/days/${f.name}`, { method: "DELETE", body: { message: "Reset: " + f.name + " gelöscht", sha: f.sha } });
       }
-      historyCache.length = 0;
     }
     if (inv) await updateJson("invoices.json", () => [], "Reset: Rechnungen gelöscht");
     if (bal) await updateJson("users.json", users => { users.forEach(u => { u.balance = 0; }); return users; }, "Reset: Guthaben auf 0");
+    if (crd) {
+      await updateJson("users.json", users => { users.forEach(u => { delete u.journal; }); return users; }, "Reset: Journal gelöscht");
+      await updateJson("credits.json", () => [], "Reset: Aufladeverlauf gelöscht");
+      await updateJson("cash.json", () => [], "Reset: Barkasse gelöscht");
+    }
     await loadData();
     alert("Zurückgesetzt.");
     render();
@@ -1828,6 +2183,7 @@ async function renderAdmin() {
       <label class="chk"><input type="checkbox" id="rs-days" checked> Alle Buchungen &amp; Tagesabschlüsse</label>
       <label class="chk"><input type="checkbox" id="rs-inv" checked> Alle Rechnungen</label>
       <label class="chk"><input type="checkbox" id="rs-bal" checked> Alle Guthaben auf 0,00 €</label>
+      <label class="chk"><input type="checkbox" id="rs-crd" checked> Aufladeverlauf &amp; Barkasse</label>
       <button class="bad" onclick="resetAll()">Alles zurücksetzen</button>
     </details>`;
 }
@@ -1877,8 +2233,10 @@ async function boot() {
   try { gid = localStorage.getItem("kasse_guest") || ""; } catch (e) {}
   if (guestMode || gid) {
     busyN++; showBusy("Anmeldung …");
-    const ok = await restoreGuest();
+    let ok = false, off = null;
+    try { ok = await restoreGuest(); } catch (e) { off = e; }
     busyN--; hideBusy();
+    if (off) return renderOffline(off);
     if (ok) { guestMode = true; return render(); }
     if (guestMode) return render();
   }
@@ -1888,11 +2246,21 @@ async function boot() {
   if (!t || !n || !p) return render();
   try {
     await establishSession(t, n, p);
-    render();
   } catch (e) {
     session = null;
-    render();
+    if (e.net && e.status !== 401) return renderOffline(e);   // nur keine Verbindung: angemeldet bleiben
   }
+  render();
+}
+function renderOffline(e) {
+  document.querySelector("#app").innerHTML = `
+    <div class="login">
+      <img class="logo" src="wappen.png" alt="Feuerwache 10">
+      <h1>Essensliste FRW 10/1</h1>
+      <div class="card warnbox" style="margin-top:18px"><b>Gerade nicht erreichbar</b><div class="mut" style="margin-top:4px">${esc(e.message)}</div></div>
+      <button class="primary" onclick="location.reload()">Erneut versuchen</button>
+      <div class="ver">Version ${VERSION}</div>
+    </div>`;
 }
 
 window.onload = boot;

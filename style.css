@@ -336,3 +336,14 @@ details.ud.sub-ud:has(>summary .ub):not(:has(>summary .ur)){background:transpare
 .ov3 .rr b{font-size:18px}
 /* Gast: Betrag nach Barzahlung grün "bezahlt" */
 .daybar .paid{font-size:inherit;color:var(--green)}
+nav button{position:relative}
+nav .nb{position:absolute;top:4px;left:calc(50% + 6px);min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#d33;color:#fff;font:700 11px/17px inherit;font-size:11px;line-height:17px;font-style:normal;text-align:center}
+nav .nb[hidden]{display:none}
+.dec+.dec{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}
+.eig.duo{flex-wrap:wrap}
+.eig.duo input{flex:1 1 100%}
+.eig.duo button{flex:1 1 0}
+.eig.duo button:not(.primary){background:#4a4d57}
+#cash-kpi .row .l{text-align:left}
+.hrow .hi{min-width:0;overflow-wrap:anywhere}
+.hrow:not(.own) .hr{flex-direction:column;align-items:flex-end;gap:2px}
