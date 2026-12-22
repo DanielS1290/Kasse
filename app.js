@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.21-25";
+const VERSION = "26.12.22-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -29,15 +29,25 @@ const b64e = s => btoa(unescape(encodeURIComponent(s)));
 const b64d = s => decodeURIComponent(escape(atob(s)));
 // 24-Stunden-Dienst: fester 21-Tage-Rhythmus (So, Mi, Sa, Di, Do, Mo, Fr), Start So 20.12.2026, Wachwechsel 06:00 Uhr
 const SHIFT_ANCHOR = Date.UTC(2026, 11, 20), SHIFT_OFFSETS = [0, 3, 6, 9, 11, 15, 19], SHIFT_CYCLE = 21, SHIFT_HOUR = 6;
-const dayStr = () => {
-  const n = new Date(Date.now() - SHIFT_HOUR * 3600 * 1000);
+// Schicht gilt von So 06:00 bis Folgetag 08:00; danach ist bis zum nächsten Dienst (06:00) die kommende Schicht aktiv (alles leer)
+const SHIFT_END_HOUR = 8;
+const shiftInfoAt = ts => {
+  const n = new Date(ts - SHIFT_HOUR * 3600 * 1000);
   const days = Math.floor((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - SHIFT_ANCHOR) / 86400000);
   const cyc = Math.floor(days / SHIFT_CYCLE), rest = days - cyc * SHIFT_CYCLE;
   let off = SHIFT_OFFSETS[0];
   for (const o of SHIFT_OFFSETS) if (o <= rest) off = o;
-  const d = new Date(SHIFT_ANCHOR + (cyc * SHIFT_CYCLE + off) * 86400000);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  let d = new Date(SHIFT_ANCHOR + (cyc * SHIFT_CYCLE + off) * 86400000);
+  let end = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, SHIFT_END_HOUR).getTime();
+  if (ts >= end) {
+    const nx = SHIFT_OFFSETS.find(o => o > off);
+    d = new Date(SHIFT_ANCHOR + (nx !== undefined ? cyc * SHIFT_CYCLE + nx : (cyc + 1) * SHIFT_CYCLE + SHIFT_OFFSETS[0]) * 86400000);
+    end = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, SHIFT_END_HOUR).getTime();
+  }
+  const start = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), SHIFT_HOUR).getTime();
+  return { date: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`, end, idle: ts < start };
 };
+const dayStr = () => shiftInfoAt(Date.now()).date;
 const dayPath = () => `days/${dayStr()}.json`;
 const sum = e => (e.items || []).reduce((s, i) => s + i.price * i.qty, 0);
 const statusLabel = s => ({ open:"offen", pushed:"wartet auf Zustimmung", approved:"✔ bezahlt", declined:"✘ abgelehnt", pending:"wartet auf Bestätigung" }[s] || s);
@@ -843,7 +853,7 @@ async function guestLogin() {
       let disp = name, k = 2;
       while (taken(disp)) disp = `${name} (${k++})`;
       const now = Date.now();
-      me = { id: "g" + now.toString(36) + hex(crypto.getRandomValues(new Uint8Array(3))), name: disp, createdAt: new Date(now).toISOString(), until: new Date(now + GUEST_HOURS * 3600 * 1000).toISOString(), orders: [] };
+      me = { id: "g" + now.toString(36) + hex(crypto.getRandomValues(new Uint8Array(3))), name: disp, createdAt: new Date(now).toISOString(), until: new Date(shiftInfoAt(now).end).toISOString(), orders: [] };
       list.push(me);
       return list;
     }, "Gast angemeldet: " + name);
@@ -1057,7 +1067,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>24er am ${d}.${m}.${y.slice(2)}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${session.role === "guest" ? "" : lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
@@ -1787,7 +1797,7 @@ async function renderAdmin() {
     </details>
     <details class="card ud">
       <summary><span class="un">Gastzugang Token</span></summary>
-      <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten ${GUEST_HOURS} Stunden ab Anmeldung.</div>
+      <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten bis zum Schichtende (Folgetag 08:00), gerechnet ab Anmeldung.</div>
       <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
       <input id="gt-tok" type="password" placeholder="github_pat_…" autocomplete="off">
       <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
