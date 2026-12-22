@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-12";
+const VERSION = "26.12.22-13";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1445,7 +1445,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
@@ -1675,6 +1675,8 @@ async function renderHistorie() {
     const k = isoDay(new Date(iv.respondedAt || iv.createdAt));
     (days[k] = days[k] || { entries: [], credits: [] }).invs = (days[k].invs || []).concat(iv);
   }
+  // Zeile: (Name) | Text | Uhrzeit | Status bzw. Betrag, darunter der Betrag der Buchung
+  const row = (t, name, text, cls, label, amount, res) => ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(name)}</b>`}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr"><span class="chip ${cls}">${label}</span>${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
   let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
@@ -1682,9 +1684,9 @@ async function renderHistorie() {
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => ({ t: e.createdAt || e.respondedAt || "", html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(e.name || e.user)}</b>`}<span class="hi">${itemsText(e) || "–"}</span><span class="hr"><span class="chip ${e.status}">${e.status === "pushed" ? "wartet" : statusLabel(e.status)}</span>${e.resolved ? `<small class="tm">${resLabel(e.resolved)}</small>` : ""}${e.createdAt ? `<small class="tm">${hhmm(e.createdAt)}</small>` : ""}</span></div>` })),
-      ...ivs.map(iv => ({ t: iv.respondedAt || iv.createdAt, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(iv.name || iv.user)}</b>`}<span class="hi">Rechnung: ${esc(iv.text)}</span><span class="hr"><span class="chip ${iv.status}">${statusLabel(iv.status)}</span><small class="tm">${iv.resolved ? resLabel(iv.resolved) : hhmm(iv.respondedAt)}</small></span></div>` })),
-      ...cr.map(c => ({ t: c.at, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(c.name || c.user)}</b>`}<span class="hi">${esc(crText(c))}</span><span class="hr"><span class="chip ${c.amount < 0 ? "declined" : "approved"}">${crAmt(c)}</span><small class="tm">${hhmm(c.at)}</small></span></div>` }))
+      ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, itemsText(e) || "–", e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved)),
+      ...ivs.map(iv => row(iv.respondedAt || iv.createdAt, iv.name || iv.user, "Rechnung: " + esc(iv.text), iv.status, statusLabel(iv.status), iv.amount, iv.resolved)),
+      ...cr.map(c => row(c.at, c.name || c.user, esc(crText(c)), c.amount < 0 ? "declined" : "approved", crAmt(c)))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>

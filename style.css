@@ -217,8 +217,8 @@ details.ud>summary::after{content:"";display:block;width:14px;height:9px;margin-
 .crow button.x{display:flex;align-items:center;justify-content:center}
 .crow button.x svg{margin:0}
 .crow button.x.eye{color:#fff}
-.hrow{display:grid;grid-template-columns:92px 1fr auto;gap:10px;align-items:start;padding:9px 0;border-top:1px solid var(--line)}
-.hrow.own{grid-template-columns:1fr auto}
+.hrow{display:grid;grid-template-columns:74px minmax(0,1fr) 36px 82px;gap:8px;align-items:start;padding:9px 0;border-top:1px solid var(--line)}
+.hrow.own{grid-template-columns:minmax(0,1fr) 40px 96px}
 .hrow .hn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrow .hi{color:#d6d8de;line-height:1.35}
 .row button.sm{width:auto;margin-left:10px;padding:6px 12px;font-size:13px;border-radius:12px;flex:none}
@@ -290,8 +290,10 @@ details.ud>summary .ur{flex:1;text-align:center;font-size:12px;font-weight:400;c
 details.ud>summary:has(.ur) .un{flex:1 1 0;min-width:0;text-align:left}
 details.ud>summary:has(.ur) .ur{flex:1 1 0}
 details.ud>summary:has(.ur) .ub{flex:1 1 0;text-align:right}
-.hrow .hr{display:flex;align-items:center;gap:8px;justify-self:end}
-.hrow .tm{color:var(--mut);font-size:12px}
+.hrow .hr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0}
+.hrow .tm{color:var(--mut);font-size:12px;text-align:center;line-height:21px}
+.hrow .ha{font-size:14px;padding-right:10px}
+.hrow:not(.own) .hn,.hrow:not(.own) .hi{font-size:14px;line-height:21px}
 .ov3{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:8px;margin-bottom:14px}
 .ov3 .box{background:var(--card);border-radius:20px;padding:12px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:120px;min-width:0}
 .ov3 .rr{width:100%;display:grid;gap:6px}
@@ -346,6 +348,15 @@ nav .nb[hidden]{display:none}
 .eig.duo button:not(.primary){background:#4a4d57}
 #cash-kpi .row .l{text-align:left}
 .hrow .hi{min-width:0;overflow-wrap:anywhere}
-.hrow:not(.own) .hr{flex-direction:column;align-items:flex-end;gap:2px}
 /* Übersicht Dienstgruppe: dickere Trennlinien vor Mittag und vor Abend */
 .ov-t th.mt,.ov-t td.mt,.ov-t th.mt+th,.ov-t td.mt+td{border-left:3px solid rgba(255,255,255,.4)}
+/* Übersicht: Zahl hat rechts denselben Abstand zur Blase wie der Name links */
+.ov3 .box:first-child{padding:12px 16px}
+.ov3 .rr span{font-size:12px}
+.ov3 .rr{grid-template-columns:minmax(0,1fr) auto}
+.ov3 .rr b{text-align:right}
+@media(max-width:380px){
+.ov3 .box:first-child{padding:12px 10px}
+.hrow:not(.own){grid-template-columns:64px minmax(0,1fr) 34px 76px;gap:6px}
+.hrow:not(.own) .chip{padding:3px 8px}
+}
