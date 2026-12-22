@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-7";
+const VERSION = "26.12.22-8";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }

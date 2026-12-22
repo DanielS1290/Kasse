@@ -324,3 +324,13 @@ details.ud.sub-ud:has(>summary .ub):not(:has(>summary .ur)){background:transpare
 .ov3{grid-template-columns:2fr 1fr 1fr}
 .ov3 .rr div{grid-template-columns:minmax(0,1fr) 26px;font-size:13px;gap:4px}
 .ov3 .rr b{font-size:19px}
+.ov3 .rr{display:grid;grid-template-columns:auto auto;column-gap:14px;row-gap:6px;width:auto;justify-content:center;align-items:center}
+.ov3 .rr div{display:contents}
+.ov3 .rr span{text-align:left;font-size:14px}
+.ov3 .rr b{text-align:center}
+.ov3 .box:first-child{padding:12px 8px 12px 18px;align-items:stretch}
+.ov3 .rr{display:grid;grid-template-columns:minmax(0,1fr) 30px;column-gap:4px;width:100%;justify-content:stretch}
+.ov3 .rr span{text-align:left;white-space:nowrap}
+.ov3 .rr{grid-template-columns:minmax(0,1fr) 22px;column-gap:2px}
+.ov3 .rr span{font-size:13px}
+.ov3 .rr b{font-size:18px}
