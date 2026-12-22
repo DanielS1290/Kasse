@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-16";
+const VERSION = "26.12.23-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -966,15 +966,20 @@ const declinedHtml = () => {
 
 // ----- WHATSAPP-ERINNERUNG (öffnet WhatsApp mit fertigem Text, Senden tippt der Kassierer) -----
 const appUrl = () => location.origin + location.pathname;
+// Handy: whatsapp:// öffnet die App direkt (wa.me landet je nach Browser erst auf der WhatsApp-Webseite). Computer: wa.me
+const isPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const waUrl = (p, text) => isPhone ? "whatsapp://send?" + (p ? "phone=" + p + "&" : "") + "text=" + encodeURIComponent(text) : "https://wa.me/" + p + "?text=" + encodeURIComponent(text);
+const waTarget = isPhone ? "" : 'target="_blank" rel="noopener"';
+const waOpen = url => { if (isPhone) location.href = url; else window.open(url, "_blank"); };
 function waLink(user, text) {
   let p = ((user && user.phone) || "").replace(/[^0-9+]/g, "").replace(/^\+/, "");
   if (p.startsWith("00")) p = p.slice(2);
   else if (p.startsWith("0")) p = "49" + p.slice(1);
-  return "https://wa.me/" + p + "?text=" + encodeURIComponent(text);
+  return waUrl(p, text);
 }
 const hasPhone = user => !!(user && user.phone && user.phone.replace(/\D/g, "").length >= 6);
 const waBtn = (user, text) => hasPhone(user)
-  ? `<a class="wa" href="${waLink(user, text)}" target="_blank" rel="noopener">WhatsApp</a>`
+  ? `<a class="wa" href="${waLink(user, text)}" ${waTarget}>WhatsApp</a>`
   : `<small style="color:var(--warn,#e0a030)">keine Handynummer – Benutzer muss sie im Tab Konto eintragen</small>`;
 const itemsPlain = e => (e.items || []).map(i => `${i.qty}× ${i.name || i.article}`).join(", ");
 const dayMsg = (e, date) => `Hallo ${e.name || e.user}, vom 24er am ${dLabel(date)} sind bei dir ${eur(sum(e))} offen (${itemsPlain(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
@@ -985,7 +990,7 @@ function groupMsg() {
   const lines = l.map(x => `${x.e.name || x.e.user}: ${eur(sum(x.e))}` + (x.date !== today ? ` (vom ${dLabel(x.date)})` : ""));
   return `Essensliste FRW 10/1 – offene Beträge, 24er vom ${dLabel(today)}:\n${lines.join("\n")}\nSumme: ${eur(l.reduce((a, x) => a + sum(x.e), 0))}\nBitte in der App bestätigen: ${appUrl()}`;
 }
-function sendGroup() { window.open("https://wa.me/?text=" + encodeURIComponent(groupMsg()), "_blank"); }
+function sendGroup() { waOpen(waUrl("", groupMsg())); }
 async function copyGroup() {
   try { await navigator.clipboard.writeText(groupMsg()); alert("Text kopiert."); }
   catch (e) { prompt("Text zum Kopieren:", groupMsg()); }
@@ -994,7 +999,7 @@ function sendNext() {
   const x = pushedList().find(v => !window._sent[v.user + v.key] && hasPhone(userBy(v.e.user)));
   if (!x) return;
   window._sent[x.user + x.key] = true;
-  window.open(waLink(userBy(x.e.user), dayMsg(x.e, x.date)), "_blank");
+  waOpen(waLink(userBy(x.e.user), dayMsg(x.e, x.date)));
   updateKasse();
 }
 
@@ -1964,7 +1969,7 @@ function guestCard() {
     const open = gOpenSum(g);
     const paid = (g.orders || []).filter(paidNow).reduce((a, o) => a + sum(o), 0);
     const items = gOpenOrders(g).map(o => (o.date !== today ? o.date.split("-").reverse().slice(0, 2).join(".") + ".: " : "") + itemsText(o)).join(" · ");
-    return `<div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${gActive(g) ? "aktiv bis " + dm(g.until) : "abgelaufen"}${items ? " · " + items : ""}</small></span>${open > 0
+    return `<div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${[gActive(g) ? "" : "abgelaufen", items].filter(Boolean).join(" · ")}</small></span>${open > 0
       ? `<b>${eur(open)}</b><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button>`
       : paid > 0 ? `<span class="chip approved">✔ ${eur(paid)} bar</span>` : `<span class="mut">nichts offen</span>`}</div>`;
   }).join("");
@@ -2078,7 +2083,7 @@ async function renderKasse() {
     <div id="wa-box"></div>
     ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
-      ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">Jetzt per WhatsApp benachrichtigen</a>` : ""}
+      ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
     <div class="card"><h3>Guthaben</h3>
       <div class="kpis two" style="margin:0 0 8px">
@@ -2110,7 +2115,7 @@ async function renderKasse() {
       <input id="inv-txt" placeholder="z.B. Kaffeekasse Dezember">
       <button id="inv-btn" class="primary" onclick="createInvoice()">In Rechnung stellen</button>
       <div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Rechnungen</b></div>
-      ${invoices.filter((i, k) => k < 5 || i.status === "pending").map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"], withdrawn: ["", "zurück"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" target="_blank" rel="noopener">WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) + `<button class="sm bad xbtn" style="margin:0" title="Rechnung zurückziehen" onclick="withdrawInvoice(${i.id})">${mdi(MDI.close, 16)}</button>` : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
+      ${invoices.filter((i, k) => k < 5 || i.status === "pending").map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"], withdrawn: ["", "zurück"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) + `<button class="sm bad xbtn" style="margin:0" title="Rechnung zurückziehen" onclick="withdrawInvoice(${i.id})">${mdi(MDI.close, 16)}</button>` : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
         </details>
     <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
