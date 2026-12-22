@@ -124,7 +124,7 @@ main.in-r{animation:inr .2s ease-out}main.in-l{animation:inl .2s ease-out}
 .daybar b{font-size:22px;font-weight:800}
 .daybar .r{text-align:right}
 .daybar .plus{display:block;color:var(--green);font-size:13px;font-weight:600}
-.bookbar{position:sticky;bottom:calc(68px + env(safe-area-inset-bottom,0px));padding-top:8px;background:linear-gradient(transparent,var(--bg) 30%)}
+.bookbar{padding-top:8px}
 .bookbar button.primary{margin-top:0;padding:16px;font-size:18px}
 .bookbar .clr{background:transparent;color:var(--mut);margin-top:4px;padding:8px;font-size:13px}
 .opt{padding-top:28px;padding-bottom:14px}
@@ -334,6 +334,5 @@ details.ud.sub-ud:has(>summary .ub):not(:has(>summary .ur)){background:transpare
 .ov3 .rr{grid-template-columns:minmax(0,1fr) 22px;column-gap:2px}
 .ov3 .rr span{font-size:13px}
 .ov3 .rr b{font-size:18px}
-/* Gast: Buchen/Abmelden fest am Listenende (nicht schwebend), Betrag nach Barzahlung grün "bezahlt" */
-.bookbar.end{position:static;background:none}
+/* Gast: Betrag nach Barzahlung grün "bezahlt" */
 .daybar .paid{font-size:inherit;color:var(--green)}
