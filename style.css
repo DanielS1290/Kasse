@@ -360,3 +360,4 @@ nav .nb[hidden]{display:none}
 .hrow:not(.own){grid-template-columns:64px minmax(0,1fr) 34px 76px;gap:6px}
 .hrow:not(.own) .chip{padding:3px 8px}
 }
+.login input{margin-top:12px}

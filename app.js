@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-13";
+const VERSION = "26.12.22-14";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1131,13 +1131,10 @@ function renderLogin() {
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
       <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
-      <label for="login-name">Dein Name</label>
-      <input id="login-name" autocomplete="username" value="${esc(lastName())}">
-      <label for="login-pin">PIN (4 Ziffern)</label>
-      <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
-      ${storedToken() ? "" : `<label for="login-token">Zugangs-Token (nur einmal pro Gerät)</label>
-      <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off">
-      <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen (Kamera)</button>`}
+      <input id="login-name" placeholder="Dein Name" aria-label="Dein Name" autocomplete="username" value="${esc(lastName())}">
+      <input id="login-pin" placeholder="PIN" aria-label="PIN" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
+      ${storedToken() ? "" : `<input id="login-token" type="password" placeholder="Token" aria-label="Token" autocomplete="off">
+      <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen</button>`}
       <button class="primary" onclick="login()">Anmelden</button>
       ${guestToken() ? `<button onclick="guestMode=true;renderGuest()">Als Gast anmelden</button>` : ""}
       <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Token und Anmeldung bleiben auf diesem Gerät gespeichert, bis du dich abmeldest."}</p>
@@ -1154,8 +1151,7 @@ function renderGuest() {
       <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <div class="mut" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
-      ${gt ? `<label for="g-name">Dein Name</label>
-      <input id="g-name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
+      ${gt ? `<input id="g-name" placeholder="Dein Name" aria-label="Dein Name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <button class="primary" onclick="guestLogin()">Anmelden</button>`
       : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>`}
       ${storedToken() ? `<button onclick="guestMode=false;renderLogin()">Zur Mitarbeiter-Anmeldung</button>` : ""}
