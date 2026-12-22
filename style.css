@@ -311,3 +311,13 @@ details.ud.sub-ud input,details.ud.sub-ud select{background-color:var(--bg)}
 .pickbtn{padding-left:44px}
 .pkg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .pkg .pk{margin:0;padding:12px 6px}
+.row.one.tu{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.row.one.tu .n{max-width:none}
+.row.one.tu .t{text-align:center}
+.row.one.tu>b:not(.n){text-align:right}
+.ov3{grid-template-columns:minmax(0,1fr) 76px 76px;gap:8px}
+.ov3 .box{padding:12px 6px}
+.ov3 .rr div{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:6px;font-size:14px}
+.ov3 .rr b{text-align:center;font-size:20px}
+details.ud.sub-ud:has(>summary .ub):not(:has(>summary .ur)){background:transparent;border-radius:0;border-bottom:1px solid rgba(255,255,255,.16);margin:0;padding:12px 4px}
+.row.one.tu .n{text-align:left}
