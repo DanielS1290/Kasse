@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.22-15";
+const VERSION = "26.12.22-16";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1332,8 +1332,8 @@ function render() {
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
     ["broetchen", "Übersicht", "list"],
-    ["konto", "Konto", "euro"],
-    ["historie", "Historie", "history"]
+    ["historie", "Historie", "history"],
+    ["konto", "Konto", "euro"]
   ];
   if (session.role !== "user") tabs.push(["kasse", "Kasse", "cash"]);
   if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
@@ -1654,7 +1654,7 @@ function renderKonto() {
     <div class="card"><h3>Handynummer (optional)</h3>
       <div class="mut" style="margin:-6px 0 8px;text-align:center">Für Erinnerungen per WhatsApp vom Kassierer.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567"${session.user.phone ? " readonly" : ""}>
-      ${session.user.phone ? `<button class="bad" onclick="removeMyPhone()">Entfernen</button>` : `<button class="primary" onclick="saveMyPhone()">Speichern</button>`}
+      ${session.user.phone ? `<button class="primary" onclick="removeMyPhone()">Entfernen</button>` : `<button class="primary" onclick="saveMyPhone()">Speichern</button>`}
     </div>
     <div class="card"><h3>Angemeldet als ${esc(session.name)}</h3>
       <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
