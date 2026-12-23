@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-11";
+const VERSION = "26.12.23-12";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -2157,10 +2157,10 @@ async function saveMove(sign) {
 // ----- GÄSTE beim Kassierer: offene Beträge bar kassieren, Gast-QR-Code -----
 const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function guestCard() {
-  if (!guestRepoOk) return `<div class="card"><h3>Aktuelle Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
-  const list = guests.filter(gActive).sort((a, b) => a.name.localeCompare(b.name, "de"));   // Gäste, NFS-Schüler und Dauergäste, nur die Namen
+  if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
+  const list = guests.filter(g => gActive(g) && !isExt(g)).sort((a, b) => a.name.localeCompare(b.name, "de"));   // nur normale Gäste, nur die Namen
   const rows = list.length ? `<div style="text-align:center;font-weight:700;overflow-wrap:anywhere">${list.map(g => esc(g.name)).join(", ")}</div>` : "";
-  const wrapO = list.length ? `<div class="card"><h3>Aktuelle Gäste</h3>` : `<details class="card ud"><summary><span class="un">Aktuelle Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
+  const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
@@ -2292,8 +2292,8 @@ async function renderKasse() {
     <div id="dec-box"></div>
     <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
-    <div id="ext-box"></div>
     <div class="card"><div class="row" style="padding:0"><span class="l" style="flex:1;min-width:0;text-align:left"><b style="font-size:14px;white-space:nowrap">Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    <div id="ext-box"></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
     ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
