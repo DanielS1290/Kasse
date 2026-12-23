@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-1";
+const VERSION = "26.12.23-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -422,6 +422,8 @@ async function loadGuests(strict) {
 }
 
 // Offene Gast-Bestellungen von heute (für Übersicht / Brötchenzählung beim Personal)
+// Gast-Bestellungen, die noch nicht im Kassenbuch stehen (offen oder gerade kassiert); nach dem Tagesabschluss "wartet"
+const guestPending = (logged = []) => { const has = new Set(logged.map(e => e.cashKey).filter(Boolean)); return guests.flatMap(g => (g.orders || []).filter(o => (o.items || []).length && !o.logged && !has.has("gast:" + g.id + ":" + o.createdAt)).map(o => ({ ...o, user: g.id, name: gName(g), guest: true, status: o.status === "paid" ? "approved" : o.payCallAt ? "pushed" : "open" }))); };
 const guestTodayEntries = () => guests.flatMap(g => gOpenOrders(g).filter(o => o.date === dayStr()).map(o => ({ user: g.id, name: gName(g), items: o.items, status: "open", guest: true })));
 
 // Artikel & Preise ins Gast-Repo spiegeln (nur wenn sich etwas geändert hat)
@@ -1694,6 +1696,10 @@ async function renderHistorie() {
       (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
     }
   }
+  if (!isUser) for (const e of guestPending(dayFiles.flatMap(d => d.entries)).flatMap(bookings)) {   // Gäste, die noch nicht bezahlt haben
+    const k = isoDay(new Date(e.createdAt));
+    (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
+  }
   for (const c of credits) {
     const k = isoDay(new Date(c.at));
     (days[k] = days[k] || { entries: [], credits: [] }).credits.push(c);
@@ -1704,7 +1710,8 @@ async function renderHistorie() {
     (days[k] = days[k] || { entries: [], credits: [] }).invs = (days[k].invs || []).concat(iv);
   }
   // Zeile: (Name) | Text | Uhrzeit | Status bzw. Betrag, darunter der Betrag der Buchung
-  const row = (t, name, text, cls, label, amount, res) => ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : `<b class="hn">${esc(name)}</b>`}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr"><span class="chip ${cls}">${label}</span>${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
+  const hn = n => String(n).startsWith("Gast_") ? `<b class="hn gn">Gast<br>${esc(n.slice(5))}</b>` : `<b class="hn">${esc(n)}</b>`;   // Gäste zweizeilig
+  const row = (t, name, text, cls, label, amount, res) => ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : hn(name)}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr"><span class="chip ${cls}">${label}</span>${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
   let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
@@ -1868,7 +1875,13 @@ async function creditUser() {
 function liveHtml() {
   const today = todayFile.date;
   const invs = allInv.filter(i => i.status === "pending" || (i.status !== "withdrawn" && shiftOf(i.respondedAt || i.createdAt) === today));
+  // Gäste: je Gast eine Zeile mit allem Offenen, "Bar kassiert" gilt für den ganzen Betrag
+  const gp = guestPending(todayFile.entries), gRows = [...new Set(gp.map(o => o.user + "|" + (o.status === "approved")))].map(k => {
+    const l = gp.filter(o => o.user + "|" + (o.status === "approved") === k), paid = l[0].status === "approved", old = [...new Set(l.filter(o => o.date !== today).map(o => dLabel(o.date)))];
+    return { name: l[0].name, text: old.length ? "24er " + old.join(", ") : "", amount: r2(l.reduce((a, o) => a + sum(o), 0)), status: paid ? "approved" : l.some(o => o.status === "open") ? "open" : "pushed", wa: paid ? "" : `<button class="sm ok gk" onclick="settleGuest('${esc(l[0].user)}')">Bar kassiert</button>` };
+  });
   const rows = [
+    ...gRows,
     ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
@@ -1967,19 +1980,10 @@ async function saveMove(sign) {
 const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function guestCard() {
   if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
-  const today = dayStr(), day = isoDay(new Date()), paidNow = o => o.status === "paid" && o.paidAt && (o.date === today || isoDay(new Date(o.paidAt)) === day);
-  const list = guests.filter(g => gActive(g) || gOpenSum(g) > 0 || (g.orders || []).some(paidNow));
-  const rows = list.map(g => {
-    const open = gOpenSum(g);
-    const paid = (g.orders || []).filter(paidNow).reduce((a, o) => a + sum(o), 0);
-    const items = gOpenOrders(g).map(o => (o.date !== today ? o.date.split("-").reverse().slice(0, 2).join(".") + ".: " : "") + itemsText(o)).join(" · ");
-    return `<div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${[gActive(g) ? "" : "abgelaufen", items].filter(Boolean).join(" · ")}</small></span>${open > 0
-      ? `<b>${eur(open)}</b><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button>`
-      : paid > 0 ? `<span class="chip approved">✔ ${eur(paid)} bar</span>` : `<span class="mut">nichts offen</span>`}</div>`;
-  }).join("");
-  const total = list.reduce((a, g) => a + gOpenSum(g), 0);
+  const list = guests.filter(gActive);   // nur wer angemeldet ist; Bestellungen und Beträge stehen bei "Wer hat bezahlt?"
+  const rows = list.map(g => `<div class="row"><b>${esc(g.name)}</b></div>`).join("");
   const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
-  return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}${total > 0 ? `<div class="row sum"><span class="l">Noch offen</span><b>${eur(total)}</b></div>` : ""}
+  return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
 async function settleGuest(id) {

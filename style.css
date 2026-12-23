@@ -361,3 +361,6 @@ nav .nb[hidden]{display:none}
 .hrow:not(.own) .chip{padding:3px 8px}
 }
 .login input{margin-top:12px}
+/* Gäste: Name in der Historie zweizeilig, "Bar kassiert" unter dem Namen */
+.hrow .hn.gn{white-space:normal;overflow-wrap:anywhere}
+.row.live button.gk{display:block;margin:5px 0 0}
