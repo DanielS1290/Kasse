@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-5";
+const VERSION = "26.12.23-6";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1699,7 +1699,7 @@ function myEntriesHtml() {
   const my = (todayFile.entries || []).filter(e => e.user === session.github);
   return my.length ? my.map(e => `
     <div class="card">
-      <div class="row" style="padding-top:0"><span class="l">${chip(e.status)}</span>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
+      <div class="row mid" style="padding-top:0"><span class="ms">${chip(e.status)}</span>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
       ${(e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b>${e.status === "open" ? `<button class="sm bad" title="einen stornieren" onclick="removeOne('${esc(i.article)}', ${i.price})">−1</button>` : ""}</div>`).join("")}
       <div class="row sum" style="border-top:1px solid #fff;border-bottom:0"><span class="l"><b>Summe</b></span><b>${eur(sum(e))}</b>${e.status === "open" ? `<button class="sm" style="visibility:hidden" tabindex="-1">−1</button>` : ""}</div>
     </div>`).join("") : `<div class="card mut">Noch nichts bestellt.</div>`;
@@ -1766,6 +1766,7 @@ async function renderHistorie() {
     (days[k] = days[k] || { entries: [], credits: [] }).invs = (days[k].invs || []).concat(iv);
   }
   // Zeile: (Name) | Text | Uhrzeit | Status bzw. Betrag, darunter der Betrag der Buchung
+  const booked = e => (e.items || []).length ? `<details class="hbk"><summary>gebucht</summary>${e.items.map(i => `<div>${i.qty}× ${esc(i.name || i.article)}</div>`).join("")}</details>` : "–";   // Artikel erst nach Antippen
   const hn = n => String(n).startsWith("Gast_") ? `<b class="hn gn">Gast<br>${esc(n.slice(5))}</b>` : `<b class="hn">${esc(n)}</b>`;   // Gäste zweizeilig
   const row = (t, name, text, cls, label, amount, res) => ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : hn(name)}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr"><span class="chip ${cls}">${label}</span>${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
   let html = `<h2>Historie</h2>${scopeBar}`, any = false;
@@ -1775,7 +1776,7 @@ async function renderHistorie() {
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, itemsText(e) || "–", e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved)),
+      ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, booked(e), e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved)),
       ...ivs.map(iv => row(iv.respondedAt || iv.createdAt, iv.name || iv.user, "Rechnung: " + esc(iv.text), iv.status, statusLabel(iv.status), iv.amount, iv.resolved)),
       ...cr.map(c => row(c.at, c.name || c.user, esc(crText(c)), c.amount < 0 ? "declined" : "approved", crAmt(c)))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
