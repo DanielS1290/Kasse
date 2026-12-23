@@ -980,7 +980,7 @@ function waLink(user, text) {
 const hasPhone = user => !!(user && user.phone && user.phone.replace(/\D/g, "").length >= 6);
 const waBtn = (user, text) => hasPhone(user)
   ? `<a class="wa" href="${waLink(user, text)}" ${waTarget}>WhatsApp</a>`
-  : `<small style="color:var(--warn,#e0a030)">keine Handynummer – Benutzer muss sie im Tab Konto eintragen</small>`;
+  : `<small style="color:var(--warn,#e0a030)">keine Handynummer</small>`;
 const itemsPlain = e => (e.items || []).map(i => `${i.qty}× ${i.name || i.article}`).join(", ");
 const dayMsg = (e, date) => `Hallo ${e.name || e.user}, vom 24er am ${dLabel(date)} sind bei dir ${eur(sum(e))} offen (${itemsPlain(e)}). Bitte in der Kasse-App bestätigen: ${appUrl()}`;
 window._sent = window._sent || {};
