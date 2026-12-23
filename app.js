@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-6";
+const VERSION = "26.12.23-7";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -257,7 +257,7 @@ async function loadData(again) {
     lastLoad = lastFull = Date.now();
     return;
   }
-  const [c, t, u, inv, old] = await Promise.all([readJson("config.json"), readJson(`days/${date}.json`), readJson("users.json"), loadInvoices(), loadOpenDays(date), loadGuests()]);
+  const [c, t, u, inv, old] = await Promise.all([readJson("config.json"), readJson(`days/${date}.json`), readJson("users.json"), loadInvoices(), loadOpenDays(date), loadGuests(), loadBackupState()]);
   if (session !== s) return;
   if (w !== writeSeq && !again) return loadData(true);   // währenddessen wurde gespeichert → nochmal frisch lesen
   setConfig(c);
@@ -1409,6 +1409,7 @@ function render() {
       <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10/1</h1></div>
       <div class="who"><div>${isGuest ? `<span class="mut" style="font-size:15px;font-weight:700">Gast ${esc(session.name)}</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
+    ${backupProblem() ? `<div class="card warnbox bkw" onclick="setTab('admin')"><b>⚠ Problem mit dem Backup</b><div class="mut" style="margin-top:4px">${esc(backupProblem())}</div></div>` : ""}
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
     <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}${t[0] === "kasse" ? `<i class="nb" hidden></i>` : ""}</button>`).join("")}</nav>`;
@@ -1440,7 +1441,7 @@ function updateBadge() {
 
 // ----- AUTOMATISCH AKTUELL: alle 60 s (Kasse und Gast mit offenem Betrag alle 15 s) und komplett beim Zurückkehren in die App -----
 let ticking = false;
-const stateSnap = () => JSON.stringify([config, todayFile, openDays, session.role === "guest" ? session.user : [session.user.balance, session.role, session.name, myPendingInv(), declinedList(), guests], obWait().length]);
+const stateSnap = () => JSON.stringify([config, todayFile, openDays, session.role === "guest" ? session.user : [session.user.balance, session.role, session.name, myPendingInv(), declinedList(), guests, backupProblem()], obWait().length]);
 async function tick(force) {
   if (ticking || document.hidden || !session || !session.github || !session.user || !todayFile || session.mustChangePin || busyN || booking || responding || pressT) return;
   const guest = session.role === "guest", fast = guest ? gOpenOrders(session.user).length > 0 : activeTab === "kasse";
@@ -2257,13 +2258,158 @@ async function resetAll() {
   } catch (e) { alert("Reset fehlgeschlagen: " + e.message); }
 }
 
+// ===== BACKUP =====
+// Das Repo Kasse_Backup sichert am Tag nach jedem Dienst gegen 12 Uhr und schreibt das Ergebnis nach Kasse_data/backup.json.
+// Fehlt bis 15 Uhr ein erfolgreiches Backup, warnt die App den Admin (auch wenn gar keine Rückmeldung kommt).
+const BK_FROM = "2026-12-23", BK_WARN_HOUR = 15;   // erster überwachter Dienst
+let bkState, bkAt = 0;   // undefined = noch nicht gelesen, null = Datei fehlt
+async function loadBackupState(force) {
+  if (!session || session.role !== "admin" || (!force && Date.now() - bkAt < 600000)) return;
+  try { const f = await readJson("backup.json", CFG.dataRepo); bkState = f ? f.data : null; bkAt = Date.now(); } catch (e) { /* kein Netz: letzten Stand behalten */ }
+}
+function backupProblem() {
+  if (!session || session.role !== "admin" || bkState === undefined) return "";
+  const last = bkState && bkState.lastOk ? "Letztes Backup: " + dm(bkState.lastOk) + "." : "Bisher keine Rückmeldung.";
+  if (bkState && bkState.ok === false) return `Das Backup vom ${dm(bkState.at)} ist fehlgeschlagen: ${bkState.error || "unbekannter Fehler"}. ${last}`;
+  const now = new Date();
+  for (let k = 1; k <= 10; k++) {   // letzter Dienst, dessen Backup schon da sein müsste
+    const noon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - k, 12), day = isoDay(noon), at = h => new Date(noon.getFullYear(), noon.getMonth(), noon.getDate() + 1, h).getTime();
+    if (shiftInfoAt(noon.getTime()).date !== day || now.getTime() < at(BK_WARN_HOUR)) continue;
+    return day < BK_FROM || (bkState && Date.parse(bkState.lastOk) >= at(SHIFT_END_HOUR)) ? "" : `Das Backup nach dem Dienst vom ${dLabel(day)} fehlt. ${last}`;
+  }
+  return "";
+}
+
+const BK_PATHS = { Kasse_data: /^((users|config|cash|credits|invoices)\.json|days\/\d{4}-\d\d-\d\d\.json)$/, Kasse_Gast_data: /^(guests|config)\.json$/ };
+const bkRepo = r => `/repos/${CFG.owner}/${r}`;
+async function bkSnapshot() {   // beide Datenrepos zu einem festen Stand lesen
+  const out = {};
+  for (const r of Object.keys(BK_PATHS)) {
+    const ref = await gh(bkRepo(r) + "/git/ref/heads/main");
+    if (!ref) throw new Error(r + " ist nicht erreichbar");
+    const head = ref.object.sha, tree = await gh(`${bkRepo(r)}/git/trees/${head}?recursive=1`), files = {};
+    const paths = tree.tree.filter(f => f.type === "blob" && BK_PATHS[r].test(f.path)).map(f => f.path);
+    for (let i = 0; i < paths.length; i += 6) (await Promise.all(paths.slice(i, i + 6).map(p => readJson(p + "?ref=" + head, r)))).forEach((f, k) => {
+      if (!f) throw new Error(paths[i + k] + " konnte nicht gelesen werden");
+      files[paths[i + k]] = f.data;
+    });
+    out[r] = { head, files };
+  }
+  return out;
+}
+const bkBusy = t => { closeNotice(); showNotice(t, "Bitte warten …"); const b = document.querySelector("#notice button"); if (b) b.remove(); };
+let bkFile = null;
+async function makeBackup() {
+  bkBusy("Backup wird erstellt");
+  try {
+    const snap = await bkSnapshot(), now = new Date();
+    const data = { app: "kasse", format: 1, at: now.toISOString(), repos: Object.fromEntries(Object.entries(snap).map(([r, v]) => [r, v.files])) };
+    bkFile = new File([JSON.stringify(data)], `Kasse_Backup_${isoDay(now)}_${hhmm(now.toISOString()).replace(":", "")}.json`, { type: "application/json" });
+    closeNotice();
+    showNotice("Backup fertig", `${esc(bkFile.name)}<br><button class="primary" onclick="saveBackupFile()">Datei speichern</button>`);
+  } catch (e) { closeNotice(); alert("Backup fehlgeschlagen: " + e.message); }
+}
+async function saveBackupFile() {
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [bkFile] })) {   // iPhone: „In Dateien sichern“
+    try { await navigator.share({ files: [bkFile] }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(bkFile); a.download = bkFile.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+let bkPlan = null;   // geprüftes Backup + aktueller Stand
+function checkBackup(d) {
+  const bad = t => { throw new Error(t); };
+  if (!d || d.app !== "kasse" || d.format !== 1 || !d.repos) bad("Das ist keine Backup-Datei der Kasse.");
+  const files = {};
+  for (const r of Object.keys(BK_PATHS)) files[r] = Object.fromEntries(Object.entries(d.repos[r] || {}).filter(([p]) => BK_PATHS[r].test(p)));
+  const m = files.Kasse_data, u = m["users.json"], g = files.Kasse_Gast_data["guests.json"];
+  if (!Array.isArray(u) || !u.length || u.some(x => !x.github || !x.name || typeof (x.balance ?? 0) !== "number")) bad("Die Benutzer im Backup sind unvollständig.");
+  if (!u.some(x => x.github === session.github && x.role === "admin")) bad("Du bist in diesem Backup kein Admin und würdest dich aussperren.");
+  if (!m["config.json"] || !m["config.json"].rolls || !m["config.json"].meals) bad("Artikel und Preise fehlen im Backup.");
+  for (const [p, v] of Object.entries(m)) if (p.startsWith("days/") ? !v || !Array.isArray(v.entries) : /cash|credits|invoices/.test(p) && !Array.isArray(v)) bad(p + " ist beschädigt.");
+  if (!Array.isArray(g)) bad("Die Gäste fehlen im Backup.");
+  return files;
+}
+async function pickBackup(inp) {
+  const file = inp.files[0];
+  inp.value = "";
+  if (!file) return;
+  try {
+    let d; try { d = JSON.parse(await file.text()); } catch (e) { throw new Error("Die Datei ist nicht lesbar."); }
+    const files = checkBackup(d);
+    bkBusy("Backup wird geprüft");
+    bkPlan = { at: d.at, files, cur: await bkSnapshot() };
+    closeNotice();
+    showBackupPlan();
+  } catch (e) { closeNotice(); alert("Backup kann nicht eingespielt werden: " + e.message); }
+}
+function showBackupPlan() {
+  const { at, files, cur } = bkPlan, N = files.Kasse_data, C = cur.Kasse_data.files;
+  const ents = f => Object.keys(f).filter(p => p.startsWith("days/")).flatMap(p => f[p].entries.map(e => [p + e.user + e.createdAt, JSON.stringify([e.items, e.status])]));
+  const a = new Map(ents(C)), b = new Map(ents(N)), lost = [...a.keys()].filter(k => !b.has(k)).length, back = [...b.keys()].filter(k => !a.has(k)).length, diff = [...a.keys()].filter(k => b.has(k) && a.get(k) !== b.get(k)).length;
+  const cu = new Map((C["users.json"] || []).map(u => [u.github, u])), nu = new Map(N["users.json"].map(u => [u.github, u])), line = (n, t) => `<div class="row bkl"><span class="l">${esc(n)}</span><span>${t}</span></div>`;
+  const users = [...new Set([...cu.keys(), ...nu.keys()])].map(k => {
+    const x = cu.get(k), y = nu.get(k);
+    return !y ? line(x.name, `<b class="neg">wird entfernt</b>`) : !x ? line(y.name, `<b class="pos">kommt zurück</b> · ${eur(y.balance)}`) : r2(x.balance || 0) !== r2(y.balance || 0) ? line(y.name, `${eur(x.balance)} → <b>${eur(y.balance)}</b>`) : "";
+  }).join("");
+  const same = ["config.json", "cash.json", "credits.json", "invoices.json"].filter(p => JSON.stringify(C[p] || []) !== JSON.stringify(N[p] || [])).map(p => ({ "config.json": "Artikel und Preise", "cash.json": "Barkasse", "credits.json": "Aufladeverlauf", "invoices.json": "Rechnungen" })[p]);
+  if (JSON.stringify(cur.Kasse_Gast_data.files["guests.json"] || []) !== JSON.stringify(files.Kasse_Gast_data["guests.json"])) same.push("Gäste");
+  showNotice("Backup einspielen", "");
+  document.querySelector("#notice .card").innerHTML = `<h2 style="margin-top:0">Backup einspielen</h2>
+    <div class="mut">Stand der Datei: <b style="color:#fff">${dm(at)}</b></div>
+    ${lost || back || diff ? `${line("Buchungen gehen verloren", `<b class="${lost ? "neg" : ""}">${lost}</b>`)}${line("Buchungen kommen zurück", `<b>${back}</b>`)}${line("Buchungen ändern sich", `<b>${diff}</b>`)}` : `<div class="row"><span class="l">Buchungen sind gleich</span></div>`}
+    <div class="mut" style="margin:14px 0 0"><b>Guthaben jetzt → danach</b></div>
+    ${users || `<div class="row"><span class="l">Alle Guthaben sind gleich</span></div>`}
+    ${same.length ? `<div class="mut" style="margin:12px 0">Wird außerdem ersetzt: ${same.join(", ")}</div>` : ""}
+    <button class="bad" onclick="applyBackup()">Jetzt einspielen</button>
+    <button onclick="closeNotice()">Abbrechen</button>`;
+}
+// Schreibt alles in einem Schritt. Wurde seit der Vorschau etwas gespeichert, lehnt GitHub ab und nichts ändert sich.
+async function bkWrite(r, head, cur, files, msg) {
+  const tree = [...Object.entries(files).filter(([p, v]) => JSON.stringify(v) !== JSON.stringify(cur[p])).map(([path, v]) => ({ path, mode: "100644", type: "blob", content: JSON.stringify(v, null, 2) })),
+    ...Object.keys(cur).filter(p => !(p in files) && p !== "config.json").map(path => ({ path, mode: "100644", type: "blob", sha: null }))];
+  if (!tree.length) return;
+  const base = await gh(`${bkRepo(r)}/git/commits/${head}`);
+  const t = await gh(bkRepo(r) + "/git/trees", { method: "POST", body: { base_tree: base.tree.sha, tree } });
+  const c = await gh(bkRepo(r) + "/git/commits", { method: "POST", body: { message: msg, tree: t.sha, parents: [head] } });
+  try { await gh(bkRepo(r) + "/git/refs/heads/main", { method: "PATCH", body: { sha: c.sha, force: false } }); }
+  catch (e) {
+    if (e.status === 409 || e.status === 422) throw bizErr("Inzwischen wurde etwas gebucht oder geändert. Bitte das Backup neu auswählen und die Vorschau prüfen.");
+    const now = await gh(bkRepo(r) + "/git/ref/heads/main").catch(() => null);   // Antwort verloren: nachsehen, ob es gespeichert wurde
+    if (!now || now.object.sha !== c.sha) throw e;
+  }
+}
+async function applyBackup() {
+  if (!bkPlan) return;
+  if ((prompt("Der jetzige Stand wird ersetzt. Zur Bestätigung BACKUP eingeben:") || "").trim().toUpperCase() !== "BACKUP") return;
+  const { at, files, cur } = bkPlan, msg = `Backup vom ${dm(at)} eingespielt von ${session.name}`;
+  bkPlan = null;
+  bkBusy("Backup wird eingespielt");
+  let part = false;
+  try {
+    await bkWrite("Kasse_data", cur.Kasse_data.head, cur.Kasse_data.files, files.Kasse_data, msg);
+    part = true;
+    await bkWrite("Kasse_Gast_data", cur.Kasse_Gast_data.head, cur.Kasse_Gast_data.files, files.Kasse_Gast_data, msg);
+    writeSeq++;
+    await loadData();
+    closeNotice(); render();
+    showNotice("Backup eingespielt", `Stand vom <b>${dm(at)}</b> ist wieder aktiv.`);
+  } catch (e) {
+    closeNotice();
+    alert((part ? "Die Hauptdaten sind eingespielt, die Gäste aber nicht: " : "Einspielen fehlgeschlagen, es wurde nichts geändert: ") + e.message);
+    if (session) render();
+  }
+}
+
 async function renderAdmin() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Admin</h2>${loading("Lade …")}`;
   const usersFile = await readJson("users.json");
   const users = (usersFile ? usersFile.data : []).filter(u => u.role !== "guest").sort((a, b) => (a.name || "").localeCompare(b.name || "", "de"));
   window._adminUsers = users;
-  await loadGuestTok();
+  await Promise.all([loadGuestTok(), loadBackupState(true)]);
 
   main.innerHTML = `
     <h2>Admin</h2>
@@ -2303,6 +2449,14 @@ async function renderAdmin() {
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>
+    </details>
+    <details class="card ud">
+      <summary><span class="un">Backup</span></summary>
+      <div class="mut" style="margin:-6px 0 8px">${backupProblem() ? `<b class="neg">⚠ ${esc(backupProblem())}</b>` : bkState && bkState.lastOk ? `Letztes automatisches Backup: <b style="color:#fff">${dm(bkState.lastOk)}</b>${bkState.count ? ` · ${bkState.count} vorhanden` : ""} ✔` : "Noch keine Rückmeldung vom automatischen Backup."}<br>Läuft am Tag nach jedem Dienst gegen 12 Uhr.</div>
+      <button class="primary" onclick="makeBackup()">Backup herunterladen</button>
+      <button onclick="document.querySelector('#bk-file').click()">Backup einspielen …</button>
+      <input type="file" id="bk-file" accept=".json,application/json" hidden onchange="pickBackup(this)">
+      <div class="mut" style="margin-top:8px">Die Datei enthält Namen, Guthaben und Handynummern. Bitte nicht weitergeben.</div>
     </details>
     <details class="card ud">
       <summary><span class="un">Zurücksetzen</span></summary>
