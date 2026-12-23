@@ -399,6 +399,7 @@ nav .nb[hidden]{display:none}
 .xr{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:4px}
 .xr .row{border-bottom:0;padding-bottom:8px}
 .xr .l{text-align:left}
+.xr:last-child{border-bottom:0;padding-bottom:0;margin-bottom:0}
 .xb{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .xb button{margin:0;width:100%;font-size:14px;padding-left:4px;padding-right:4px;white-space:nowrap}
 .who .exo{display:inline-block;text-align:right;font-size:17px;font-weight:700;line-height:1.15;color:#fff;white-space:nowrap}

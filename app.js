@@ -2164,16 +2164,16 @@ function guestCard() {
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
-// NFS-Schüler und Dauergäste: gesammelte Beträge, unabhängig vom Tagesabschluss
+// NFS-Schüler und Dauergäste: stehen hier, bis der Admin sie löscht; gesammelte Beträge, unabhängig vom Tagesabschluss
 function extHtml() {
-  const l = guests.filter(g => isExt(g) && gOpenOrders(g).length).sort((a, b) => gName(a).localeCompare(gName(b), "de"));
+  const l = guests.filter(isExt).sort((a, b) => gName(a).localeCompare(gName(b), "de"));
   if (!l.length) return "";
   return `<div class="card"><h3>NFS-Schüler &amp; Dauergäste</h3>${l.map(g => {
     const o = gOpenOrders(g), at = o.map(x => x.payCallAt || "").sort().pop(), days = [...new Set(o.filter(x => !x.pos).map(x => x.date))].sort(), pos = o.filter(x => x.pos), tot = gOpenSum(g);
-    const info = [!days.length ? "" : days.length === 1 ? shiftWord(g) + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`, ...pos.map(x => esc(x.items[0].name) + " " + eur(sum(x))), at ? "angefordert " + dm(at) : ""].filter(Boolean).join(" · ");
+    const info = [!days.length ? "" : days.length === 1 ? shiftWord(g) + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`, ...pos.map(x => esc(x.items[0].name) + " " + eur(sum(x))), at ? "angefordert " + dm(at) : ""].filter(Boolean).join(" · ") || "nichts offen";
     return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${info}</small></span><b class="${tot < 0 ? "pos" : ""}">${eur(tot)}</b></div>
-      <div class="xb"><button class="sm" ${tot > 0 ? "" : "disabled"} onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">${tot < 0 ? "Bar ausgezahlt" : tot ? "Bar kassiert" : "Ausgeglichen"}</button></div></div>`;
-  }).join("")}<div class="row sum"><b>Gesammelt</b><b>${eur(r2(l.reduce((a, g) => a + gOpenSum(g), 0)))}</b></div></div>`;
+      ${!o.length ? "" : `<div class="xb"><button class="sm" ${tot > 0 ? "" : "disabled"} onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">${tot < 0 ? "Bar ausgezahlt" : tot ? "Bar kassiert" : "Ausgeglichen"}</button></div>`}</div>`;
+  }).join("")}</div>`;
 }
 async function callExt(id) {
   const g = guests.find(x => x.id === id);
