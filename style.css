@@ -391,3 +391,9 @@ nav .nb[hidden]{display:none}
 /* Admin: Hinweis bei Backup-Problemen */
 .bkw{margin:0 20px 14px;cursor:pointer}
 .bkl .l{text-align:left}
+/* Längere Namen (Gast_, NFS-S-, D-Gast-) umbrechen statt abschneiden */
+.card .ov-t td.nm{white-space:normal;overflow-wrap:anywhere}
+#g-ext input{margin-top:12px}
+.xpay .row b{color:#fff}
+#g-kind{margin-top:14px}
+.row.live .l button.gk{margin-top:6px}
