@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-10";
+const VERSION = "26.12.23-11";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -552,8 +552,8 @@ async function establishSession(token, nameInput, pin) {
   if (!usersFile) throw new Error("users.json nicht lesbar – Token oder Zugriff auf Kasse_data prüfen.");
   const users = usersFile.data || [];
   if (!PIN_RE.test(pin || "")) throw new Error("Die PIN muss aus genau 4 Ziffern bestehen.");
-  const wanted = (nameInput || "").trim().toLowerCase();
-  const u = wanted && users.find(x => x.name.trim().toLowerCase() === wanted);
+  const norm = n => (n || "").replace(/\s+/g, "").toLowerCase(), wanted = norm(nameInput);   // Leerzeichen egal: „DanielS“ = „Daniel S“
+  const u = wanted && users.find(x => norm(x.name) === wanted);
   if (!u || u.role === "guest") throw new Error("Name oder PIN falsch.");
   let mustChange = false;
   if (u.pin) {
@@ -1800,7 +1800,7 @@ const oldEntriesHtml = () => listBy(e => e.user === session.github && unresolved
       <div class="row sum" style="border-top:1px solid #fff;border-bottom:0"><b>Summe</b><b>${eur(sum(e))}</b></div>
     </div>`).join("");
 function myEntriesHtml() {
-  const my = (todayFile.entries || []).filter(e => e.user === session.github);
+  const my = (todayFile.entries || []).filter(e => e.user === session.github).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));   // neueste oben
   return my.length ? my.map(e => `
     <div class="card">
       <div class="row mid" style="padding-top:0"><span class="ms">${chip(e.status)}</span>${e.status === "open" ? `<button class="sm bad xbtn" title="Alles stornieren" onclick="cancelAll()">${mdi(MDI.close, 18)}</button>` : ""}</div>
@@ -2157,10 +2157,10 @@ async function saveMove(sign) {
 // ----- GÄSTE beim Kassierer: offene Beträge bar kassieren, Gast-QR-Code -----
 const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function guestCard() {
-  if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
+  if (!guestRepoOk) return `<div class="card"><h3>Aktuelle Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
   const list = guests.filter(gActive).sort((a, b) => a.name.localeCompare(b.name, "de"));   // Gäste, NFS-Schüler und Dauergäste, nur die Namen
   const rows = list.length ? `<div style="text-align:center;font-weight:700;overflow-wrap:anywhere">${list.map(g => esc(g.name)).join(", ")}</div>` : "";
-  const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
+  const wrapO = list.length ? `<div class="card"><h3>Aktuelle Gäste</h3>` : `<details class="card ud"><summary><span class="un">Aktuelle Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
