@@ -380,6 +380,7 @@ let guests = [], guestRepoOk = false, guestHk = false, guestMode = false;
 const guestToken = () => { try { return localStorage.getItem("kasse_gtoken") || ""; } catch (e) { return ""; } };
 const KIND = { nfs: { label: "NFS-Schüler", pre: "NFS-S-" }, dauer: { label: "Dauergast", pre: "D-Gast-" } };
 const isExt = g => !!(g && KIND[g.kind]);
+const shiftWord = g => g && g.kind === "nfs" ? "Dienst am " : "24er ";   // Schüler sind keine 24 Stunden da
 const extMe = () => !!session && session.role === "guest" && isExt(session.user);
 const gName = g => (isExt(g) ? KIND[g.kind].pre : "Gast_") + g.name;
 const extUsers = () => guests.filter(isExt).map(g => ({ github: "gast-" + g.id, name: gName(g), balance: g.balance || 0 })).sort((a, b) => a.name.localeCompare(b.name, "de"));   // wie Mitarbeiter, für Aufladen und Guthabenliste
@@ -434,7 +435,7 @@ function showPayCall() {
 // ----- NFS-Schüler / Dauergast: Betrag sammelt sich an, bis der Kassierer ihn anfordert oder bar kassiert -----
 const extCalled = g => gOpenOrders(g).some(o => o.payCallAt);
 const extDue = () => extCalled(session.user) ? gOpenOrders(session.user) : [];   // angefordert wird immer alles Offene
-const extOrderRow = o => `<div class="row"><span class="l">24er ${dLabel(o.date)}<small>${itemsText(o)}</small></span><b>${eur(sum(o))}</b></div>`;
+const extOrderRow = o => `<div class="row"><span class="l">${shiftWord(session.user)}${dLabel(o.date)}<small>${itemsText(o)}</small></span><b>${eur(sum(o))}</b></div>`;
 const extDueSum = () => r2(extDue().reduce((a, o) => a + sum(o), 0));
 const extShort = () => (session.user.balance || 0) < extDueSum();
 function extPayCard() {
@@ -1657,7 +1658,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner">Testbetrieb</div>
-    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `24er am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
+    <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${extMe() ? extPayCard() : session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
@@ -2181,7 +2182,7 @@ function extHtml() {
   if (!l.length) return "";
   return `<div class="card"><h3>NFS-Schüler &amp; Dauergäste</h3>${l.map(g => {
     const o = gOpenOrders(g), at = o.map(x => x.payCallAt || "").sort().pop(), days = [...new Set(o.map(x => x.date))].sort();
-    return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${days.length === 1 ? "24er " + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`}${at ? " · angefordert " + dm(at) : ""}</small></span><b>${eur(gOpenSum(g))}</b></div>
+    return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${days.length === 1 ? shiftWord(g) + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`}${at ? " · angefordert " + dm(at) : ""}</small></span><b>${eur(gOpenSum(g))}</b></div>
       <div class="xb"><button class="sm" onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button></div></div>`;
   }).join("")}<div class="row sum"><b>Gesammelt</b><b>${eur(r2(l.reduce((a, g) => a + gOpenSum(g), 0)))}</b></div></div>`;
 }
