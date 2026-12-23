@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-9";
+const VERSION = "26.12.23-10";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -373,7 +373,8 @@ async function heal() {
 
 // ===== GÄSTE (Repo Kasse_Gast_data: config.json = Spiegel der Artikel/Preise, guests.json = Gäste + Bestellungen) =====
 // NFS-Schüler und Dauergäste stehen auch in guests.json, zusätzlich mit kind, pin, balance, journal und ohne Ablauf.
-// Bezahlt wird vom Guthaben: Abbuchen und "bezahlt" passieren in EINEM Schritt (payFromBalance).
+// Ihre Beträge sammeln sich über mehrere Dienste an, der Tagesabschluss lässt sie aus. Der Kassierer fordert einzeln an oder kassiert bar.
+// Guthaben ist freiwillig. Reicht es, können sie davon bezahlen: Abbuchen und "bezahlt" passieren in EINEM Schritt (payFromBalance).
 // guests.json: [{ id, name, createdAt, until, orders: [{ date, items, status: "open"|"paid", createdAt, paidAt, paidBy, logged }] }]
 let guests = [], guestRepoOk = false, guestHk = false, guestMode = false;
 const guestToken = () => { try { return localStorage.getItem("kasse_gtoken") || ""; } catch (e) { return ""; } };
@@ -403,12 +404,12 @@ function setGuest(me) {
 
 
 // Tagesabschluss: Gäste mit offenem Betrag zum Bezahlen auffordern (Meldung in der Gast-Ansicht, je Aufforderung einmal bis OK)
-const uncalledGuests = () => guests.filter(g => gOpenOrders(g).some(o => !o.payCallAt));
+const uncalledGuests = () => guests.filter(g => !isExt(g) && gOpenOrders(g).some(o => !o.payCallAt));
 async function callGuestsToPay() {
-  if (!guests.some(g => gOpenOrders(g).length)) return;
+  if (!guests.some(g => !isExt(g) && gOpenOrders(g).length)) return;
   const now = new Date().toISOString();
   guests = await updateJson("guests.json", list => {
-    const o = (list || []).flatMap(gOpenOrders);
+    const o = (list || []).filter(g => !isExt(g)).flatMap(gOpenOrders);
     if (!o.length || o.every(x => x.payCallAt === now)) return SKIP;
     o.forEach(x => { x.payCallAt = now; });
     return list;
@@ -430,17 +431,19 @@ function showPayCall() {
   document.querySelector("#notice").classList.add("paycall");
 }
 
-// ----- NFS-Schüler / Dauergast: nach dem Tagesabschluss vom Guthaben bezahlen -----
-const extDue = () => gOpenOrders(session.user).filter(o => o.payCallAt);
+// ----- NFS-Schüler / Dauergast: Betrag sammelt sich an, bis der Kassierer ihn anfordert oder bar kassiert -----
+const extCalled = g => gOpenOrders(g).some(o => o.payCallAt);
+const extDue = () => extCalled(session.user) ? gOpenOrders(session.user) : [];   // angefordert wird immer alles Offene
+const extOrderRow = o => `<div class="row"><span class="l">24er ${dLabel(o.date)}<small>${itemsText(o)}</small></span><b>${eur(sum(o))}</b></div>`;
 const extDueSum = () => r2(extDue().reduce((a, o) => a + sum(o), 0));
 const extShort = () => (session.user.balance || 0) < extDueSum();
 function extPayCard() {
   const due = extDue();
   if (!due.length) return "";
-  return `<div class="card warnbox xpay" style="text-align:left"><h3 style="margin-top:0">Offene Zahlung</h3>
-    ${due.map(itemRows).join("")}
+  return `<div class="card warnbox xpay" style="text-align:left"><h3 style="margin-top:0">Bitte bezahlen</h3>
+    <div style="max-height:40vh;overflow:auto">${due.map(extOrderRow).join("")}</div>
     <div class="row sum"><b>Summe</b><b>${eur(extDueSum())}</b></div>
-    ${extShort() ? `<div class="mut" style="text-align:center">Dein Guthaben (${eur(session.user.balance)}) reicht nicht. Bitte beim Kassierer aufladen oder bar bezahlen.</div>` : `<button class="primary" onclick="payFromBalance()">Zustimmen · ${eur(extDueSum())} abbuchen</button><div class="mut" style="text-align:center;margin-top:6px">Stimmt etwas nicht? Dann bitte zum Kassierer.</div>`}</div>`;
+    ${extShort() ? `<div class="mut" style="text-align:center">Bitte beim Kassierer bezahlen.</div>` : `<button class="primary" onclick="payFromBalance()">Vom Guthaben bezahlen · ${eur(extDueSum())}</button><div class="mut" style="text-align:center;margin-top:6px">Oder bar beim Kassierer bezahlen.</div>`}</div>`;
 }
 function showExtPay() {
   const key = session.github + ":" + extDue().map(o => o.payCallAt).sort().pop() + ":" + extShort();
@@ -449,7 +452,7 @@ function showExtPay() {
   showNotice("", "");
   const n = document.querySelector("#notice");
   n.classList.add("paycall");
-  n.querySelector(".card").outerHTML = extPayCard() + `<button onclick="closePayCall()">Später</button>`;
+  n.querySelector(".card").outerHTML = extPayCard() + `<button onclick="closePayCall()">OK</button>`;
 }
 async function payFromBalance() {
   const me = session.github, keys = extDue().map(o => o.createdAt), total = extDueSum(), now = new Date().toISOString();
@@ -461,7 +464,7 @@ async function payFromBalance() {
       const g = (l || []).find(x => x.id === me);
       if (!g) throw bizErr("Konto nicht mehr vorhanden.");
       if ((g.orders || []).some(o => o.paidAt === now)) return SKIP;   // eigener Versuch wurde schon gespeichert
-      const due = gOpenOrders(g).filter(o => o.payCallAt && keys.includes(o.createdAt));
+      const due = gOpenOrders(g).filter(o => keys.includes(o.createdAt));
       if (due.length !== keys.length || r2(due.reduce((a, o) => a + sum(o), 0)) !== total) throw bizErr("Der Betrag hat sich geändert. Bitte nochmal prüfen, es wurde nichts abgebucht.");
       if ((g.balance || 0) < total) throw bizErr("Dein Guthaben reicht nicht, es wurde nichts abgebucht.");
       g.balance = r2(g.balance - total);
@@ -477,9 +480,10 @@ function renderExtKonto() {
   const u = session.user;
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(u.balance)}">${eur(u.balance)}</b><span>Guthaben</span></div>
-    <div class="mut" style="text-align:center;margin:8px 0 14px">Aufladen: Geld beim Kassierer abgeben, er bucht es auf dein Konto.</div>
-    ${extPayCard()}
+    <div class="kpi big"><b>${eur(gOpenSum(u))}</b><span>noch zu bezahlen</span></div>
+    ${u.balance || (u.journal || []).length ? `<div class="kpi" style="cursor:pointer;margin-top:12px" onclick="showTopupHistory()"><b class="${u.balance < 0 ? "neg" : "pos"}">${eur(u.balance)}</b><span>Guthaben</span></div>` : ""}
+    <div class="mut" style="text-align:center;margin:8px 0 14px">Deine Beträge sammeln sich an. Der Kassierer meldet sich, wenn du bezahlen sollst.</div>
+    ${extPayCard() || (gOpenOrders(u).length ? `<div class="card"><h3>Offene Buchungen</h3>${gOpenOrders(u).map(extOrderRow).join("")}</div>` : "")}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
       <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
@@ -706,7 +710,7 @@ function addToGuest(list, op) {
   if (!o) { o = { date: op.date, items: [], status: "open", createdAt: new Date().toISOString() }; g.orders.push(o); }
   if (isExt(g) && g.orders.length > 60) g.orders = g.orders.filter((x, i) => !x.logged || i >= g.orders.length - 60);   // Historie begrenzen
   mergeItems(o, items, op);
-  delete o.payCallAt;   // neu gebucht → beim nächsten Tagesabschluss wieder auffordern
+  if (!isExt(g)) delete o.payCallAt;   // neu gebucht → beim nächsten Tagesabschluss wieder auffordern
   return list;
 }
 
@@ -827,7 +831,7 @@ async function pushDay() {
     busyN++; showBusy("Wird geprüft …");
     try { await loadData(); } finally { busyN--; hideBusy(); }   // neueste Buchungen, auch aus früheren Diensten
     const list = openList();
-    const gs = guests.filter(g => gOpenOrders(g).length), gt = gs.length ? `${gs.length} ${gs.length === 1 ? "Gast wird" : "Gäste werden"} zum Bezahlen aufgefordert (${eur(gs.reduce((a, g) => a + gOpenSum(g), 0))}).` : "";
+    const gs = guests.filter(g => !isExt(g) && gOpenOrders(g).length), gt = gs.length ? `${gs.length} ${gs.length === 1 ? "Gast wird" : "Gäste werden"} zum Bezahlen aufgefordert (${eur(gs.reduce((a, g) => a + gOpenSum(g), 0))}).` : "";
     if (!list.length && !gs.length) throw bizErr("Es ist nichts offen.");
     const old = list.filter(x => x.date !== todayFile.date);
     if (!confirm(!list.length ? gt : `Tagesabschluss für ${list.length} offene ${list.length === 1 ? "Buchung" : "Buchungen"} über ${eur(list.reduce((a, x) => a + sum(x.e), 0))}?` + (old.length ? `\nDavon ${old.length} aus früheren Diensten.` : "") + (gt ? "\n" + gt : "") + "\nDanach kannst du allen per WhatsApp den offenen Betrag schicken.")) return;
@@ -1329,7 +1333,7 @@ function renderGuest() {
 function guestKind() {
   const k = $("#g-kind").value;
   $("#g-ext").hidden = !k;
-  $("#g-info").textContent = k ? KIND[k].label + " · bezahlt wird vom Guthaben" : "Gastzugang · bezahlt wird bar beim Kassierer";
+  $("#g-info").textContent = k ? KIND[k].label + " · Beträge sammeln sich an, bezahlt wird beim Kassierer" : "Gastzugang · bezahlt wird bar beim Kassierer";
 }
 // NFS-Schüler / Dauergast: mit Name + PIN anmelden oder beim ersten Mal ein Konto anlegen
 async function extLogin(kind, name, gt) {
@@ -1533,7 +1537,7 @@ function render() {
   document.querySelector("#app").innerHTML = `
     <div class="top">
       <div class="brand"><img src="wappen.png" alt=""><h1>Essensliste FRW 10/1</h1></div>
-      <div class="who"><div>${isGuest && !ext ? `<span class="mut" style="font-size:15px;font-weight:700">Gast ${esc(session.name)}</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest && !ext ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
+      <div class="who"><div>${isGuest && !ext ? `<span class="mut" style="font-size:15px;font-weight:700">Gast ${esc(session.name)}</span>` : ""}${ext ? `<span class="exo"><small>offen</small>${eur(gOpenSum(session.user))}</span>` : ""}<span class="${balClass(session.user.balance)}" ${isGuest ? 'hidden' : ''} style="font-size:18px;font-weight:700">${(session.user.balance ?? 0) < lowLimit() ? "⚠ " : ""}${eur(session.user.balance)}</span></div></div>
     </div>
     ${backupProblem() ? `<div class="card warnbox bkw" onclick="setTab('admin')"><b>⚠ Problem mit dem Backup</b><div class="mut" style="margin-top:4px">${esc(backupProblem())}</div></div>` : ""}
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
@@ -1871,7 +1875,7 @@ async function renderHistorie() {
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
   const dayFiles = isGuest
-    ? (session.user.orders || []).filter(o => (o.items || []).length).map(o => ({ date: o.date, entries: [{ ...o, user: session.github, name: session.name, status: o.status === "paid" ? "approved" : extMe() && o.payCallAt ? "pushed" : "open" }] }))
+    ? (session.user.orders || []).filter(o => (o.items || []).length).map(o => ({ date: o.date, entries: [{ ...o, user: session.github, name: session.name, status: o.status === "paid" ? "approved" : extMe() && extCalled(session.user) ? "pushed" : "open" }] }))
     : (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean);
   for (const day of dayFiles) {
     for (const e of day.entries.filter(e => !isUser || e.user === session.github).flatMap(bookings)) {
@@ -2060,10 +2064,9 @@ function liveHtml() {
   const today = todayFile.date;
   const invs = allInv.filter(i => i.status === "pending" || (i.status !== "withdrawn" && shiftOf(i.respondedAt || i.createdAt) === today));
   // Gäste: je Gast eine Zeile mit allem Offenen, "Bar kassiert" gilt für den ganzen Betrag
-  const gp = guestPending(todayFile.entries), gRows = [...new Set(gp.map(o => o.user + "|" + (o.status === "approved")))].map(k => {
+  const gp = guestPending(todayFile.entries).filter(o => o.status === "approved" || !isExt(guests.find(g => g.id === o.user))), gRows = [...new Set(gp.map(o => o.user + "|" + (o.status === "approved")))].map(k => {
     const l = gp.filter(o => o.user + "|" + (o.status === "approved") === k), paid = l[0].status === "approved", old = [...new Set(l.filter(o => o.date !== today).map(o => dLabel(o.date)))];
-    const x = isExt(guests.find(g => g.id === l[0].user)), cash = paid ? "" : `<button class="sm ok gk" onclick="settleGuest('${esc(l[0].user)}')">Bar kassiert</button>`;   // Konto: zahlt selbst vom Guthaben, bar geht auch
-    return { guest: true, name: l[0].name, text: old.length ? "24er " + old.join(", ") : "", amount: r2(l.reduce((a, o) => a + sum(o), 0)), status: paid ? "approved" : l.some(o => o.status === "open") ? "open" : "pushed", ...(x ? { wa: cash } : { btn: cash }) };
+    return { guest: true, name: l[0].name, text: old.length ? "24er " + old.join(", ") : "", amount: r2(l.reduce((a, o) => a + sum(o), 0)), status: paid ? "approved" : l.some(o => o.status === "open") ? "open" : "pushed", btn: paid ? "" : `<button class="sm ok gk" onclick="settleGuest('${esc(l[0].user)}')">Bar kassiert</button>` };
   });
   const rows = [
     ...gRows,
@@ -2100,7 +2103,7 @@ function waHtml() {
         ${nophone.length ? `<div class="mut">Ohne Handynummer: ${nophone.map(lab).join(", ")}</div>` : ""}</div>`;
 }
 // Nur die Anzeigen im Kasse-Tab auffrischen (Eingabefelder und aufgeklappte Bereiche bleiben unberührt)
-const kasseBox = { "ob-box": () => obBanner(), "dec-box": () => declinedHtml(), "live-box": () => liveHtml(), "guest-box": () => guestCard(), "push-box": () => pushHtml(), "wa-box": () => waHtml(), "cash-kpi": () => cashKpi() };
+const kasseBox = { "ob-box": () => obBanner(), "dec-box": () => declinedHtml(), "live-box": () => liveHtml(), "guest-box": () => guestCard(), "push-box": () => pushHtml(), "ext-box": () => extHtml(), "wa-box": () => waHtml(), "cash-kpi": () => cashKpi() };
 const boxHtml = {};
 function updateKasse() {
   for (const id in kasseBox) {
@@ -2171,6 +2174,33 @@ function guestCard() {
   const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
+}
+// NFS-Schüler und Dauergäste: gesammelte Beträge, unabhängig vom Tagesabschluss
+function extHtml() {
+  const l = guests.filter(g => isExt(g) && gOpenOrders(g).length).sort((a, b) => gName(a).localeCompare(gName(b), "de"));
+  if (!l.length) return "";
+  return `<div class="card"><h3>NFS-Schüler &amp; Dauergäste</h3>${l.map(g => {
+    const o = gOpenOrders(g), at = o.map(x => x.payCallAt || "").sort().pop(), days = [...new Set(o.map(x => x.date))].sort();
+    return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${days.length === 1 ? "24er " + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`}${at ? " · angefordert " + dm(at) : ""}</small></span><b>${eur(gOpenSum(g))}</b></div>
+      <div class="xb"><button class="sm" onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">Bar kassiert</button></div></div>`;
+  }).join("")}<div class="row sum"><b>Gesammelt</b><b>${eur(r2(l.reduce((a, g) => a + gOpenSum(g), 0)))}</b></div></div>`;
+}
+async function callExt(id) {
+  const g = guests.find(x => x.id === id);
+  if (!g || !confirm(gName(g) + " zum Bezahlen auffordern?\nOffener Betrag: " + eur(gOpenSum(g)))) return;
+  let total = 0;
+  await act("Anfordern", async () => {
+    const now = new Date().toISOString();
+    guests = await updateJson("guests.json", l => {
+      const x = (l || []).find(v => v.id === id), o = x ? gOpenOrders(x) : [];
+      if (!o.length) throw bizErr(gName(g) + " hat nichts mehr offen.");
+      total = gOpenSum(x);
+      if (o.every(v => v.payCallAt === now)) return SKIP;
+      o.forEach(v => { v.payCallAt = now; });
+      return l;
+    }, "Zahlung angefordert: " + gName(g) + " " + eur(gOpenSum(g)), CFG.guestRepo);
+  });
+  if (total) showNotice("Angefordert", `${esc(gName(g))} sieht jetzt <b>${eur(total)}</b> in der App, sobald sie geöffnet ist.`);
 }
 async function settleGuest(id) {
   const again = "\nBeim nächsten Laden wird das Kassenbuch automatisch nachgetragen.";
@@ -2264,6 +2294,7 @@ async function renderKasse() {
   if (!main.isConnected || !session) return;
   const users = [...allUsers.filter(u => u.role !== "guest").sort((a, b) => (a.name || "").localeCompare(b.name || "", "de")), ...extUsers()];
   window._users = users;
+  const staffU = users.filter(u => !u.github.startsWith("gast-"));   // Guthaben ist für NFS-Schüler und Dauergäste freiwillig
   const invoices = [...allInv].reverse(), byId = userBy;
 
   main.innerHTML = `
@@ -2272,6 +2303,7 @@ async function renderKasse() {
     <div id="dec-box"></div>
     <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
+    <div id="ext-box"></div>
     <div class="card"><div class="row" style="padding:0"><span class="l" style="flex:1;min-width:0;text-align:left"><b style="font-size:14px;white-space:nowrap">Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
@@ -2282,10 +2314,10 @@ async function renderKasse() {
     <div class="card"><h3>Guthaben</h3>
       <div class="kpis two" style="margin:0 0 8px">
         <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
-        <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
+        <div class="kpi"><b class="${staffU.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${staffU.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
       </div>
       <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
-      ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
+      ${users.filter(u => staffU.includes(u) || u.balance).map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
       </details>
     <details class="ud sub-ud"><summary><span class="un">Aufladen / Abziehen</span></summary>
     <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“. „Abziehen“, wenn Guthaben bar ausgezahlt oder zu viel aufgeladen wurde.</div>

@@ -396,4 +396,10 @@ nav .nb[hidden]{display:none}
 #g-ext input{margin-top:12px}
 .xpay .row b{color:#fff}
 #g-kind{margin-top:14px}
-.row.live .l button.gk{margin-top:6px}
+.xr{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:4px}
+.xr .row{border-bottom:0;padding-bottom:8px}
+.xr .l{text-align:left}
+.xb{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.xb button{margin:0;width:100%;font-size:14px;padding-left:4px;padding-right:4px;white-space:nowrap}
+.who .exo{display:inline-block;text-align:right;font-size:17px;font-weight:700;line-height:1.15;color:#fff;white-space:nowrap}
+.who .exo small{display:block;font-size:11px;font-weight:600;color:var(--mut)}
