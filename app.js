@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-2";
+const VERSION = "26.12.23-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1878,18 +1878,18 @@ function liveHtml() {
   // Gäste: je Gast eine Zeile mit allem Offenen, "Bar kassiert" gilt für den ganzen Betrag
   const gp = guestPending(todayFile.entries), gRows = [...new Set(gp.map(o => o.user + "|" + (o.status === "approved")))].map(k => {
     const l = gp.filter(o => o.user + "|" + (o.status === "approved") === k), paid = l[0].status === "approved", old = [...new Set(l.filter(o => o.date !== today).map(o => dLabel(o.date)))];
-    return { name: l[0].name, text: old.length ? "24er " + old.join(", ") : "", amount: r2(l.reduce((a, o) => a + sum(o), 0)), status: paid ? "approved" : l.some(o => o.status === "open") ? "open" : "pushed", wa: paid ? "" : `<button class="sm ok gk" onclick="settleGuest('${esc(l[0].user)}')">Bar kassiert</button>` };
+    return { guest: true, name: l[0].name, text: old.length ? "24er " + old.join(", ") : "", amount: r2(l.reduce((a, o) => a + sum(o), 0)), status: paid ? "approved" : l.some(o => o.status === "open") ? "open" : "pushed", btn: paid ? "" : `<button class="sm ok gk" onclick="settleGuest('${esc(l[0].user)}')">Bar kassiert</button>` };
   });
   const rows = [
     ...gRows,
-    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
+    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ guest: !!e.guest, name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
   if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
   const tot = (...st) => rows.filter(r => st.includes(r.status)).reduce((a, r) => a + r.amount, 0);
   const order = { pushed: 0, pending: 0, open: 1, declined: 2, approved: 3 };
-  rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name, "de"));
-  const rw = r => `<div class="row live"><span class="l"><b>${esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}${r.res ? `<small class="mut" style="display:block">${resLabel(r.res)}</small>` : ""}</span><b class="am">${eur(r.amount)}</b></div>`;
+  rows.sort((a, b) => !!a.guest - !!b.guest || (order[a.status] ?? 9) - (order[b.status] ?? 9) || a.name.localeCompare(b.name, "de"));
+  const rw = r => `<div class="row live"><span class="l"><b>${r.guest ? "Gast<br>" + esc(r.name.replace(/^Gast_/, "")) : esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.btn ? r.btn : r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}${r.res ? `<small class="mut" style="display:block">${resLabel(r.res)}</small>` : ""}</span><b class="am">${eur(r.amount)}</b></div>`;
   const pd = rows.filter(r => r.status === "approved");
   return `<div class="kpis three-k" style="margin:0 0 6px">
       <div class="kpi"><b class="pos">${eur(tot("approved"))}</b><span>bezahlt</span></div>

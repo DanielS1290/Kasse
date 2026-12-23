@@ -361,6 +361,9 @@ nav .nb[hidden]{display:none}
 .hrow:not(.own) .chip{padding:3px 8px}
 }
 .login input{margin-top:12px}
-/* Gäste: Name in der Historie zweizeilig, "Bar kassiert" unter dem Namen */
+/* Gäste: Name in der Historie zweizeilig, "Bar kassiert" in der Status-Spalte */
 .hrow .hn.gn{white-space:normal;overflow-wrap:anywhere}
-.row.live button.gk{display:block;margin:5px 0 0}
+.row.live button.gk{margin:0;padding-left:10px;padding-right:10px}
+.row.live{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.row.live .l{min-width:0}
+.row.live .l b{white-space:normal;overflow-wrap:anywhere}
