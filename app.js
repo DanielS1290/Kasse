@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-7";
+const VERSION = "26.12.23-8";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1810,7 +1810,7 @@ function drawStatistik() {
 
   for (const day of days) {
     for (const e of day.entries) {
-      if (e.status === "declined") continue;
+      if (e.status === "declined" || e.guest) continue;   // Gäste zählen in der Statistik nicht mit
       const s = sum(e);
       grandTotal += s;
       perUser[e.user] = perUser[e.user] || { name: e.name || e.user, total: 0, count: 0 };
