@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-4";
+const VERSION = "26.12.23-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -844,7 +844,7 @@ async function respond(key, ok) {
   if (fail) { alert(fail); try { await loadData(); } catch (e) {} if (session) render(); return; }
   render();
   if (done.pay) showNotice("Betrag beglichen", `${done.late ? "Der Betrag war schon abgebucht und kann nicht mehr abgelehnt werden.<br>" : ""}<b>${eur(done.total)}</b> wurden abgebucht.<br>Aktuelles Guthaben: <b class="${balClass(session.user.balance)}">${eur(session.user.balance)}</b>`);
-  else showNotice("Abgelehnt", `Der Kassierer sieht die Ablehnung in der App und stellt dir bei Bedarf eine korrigierte Rechnung.` + (hasPhone(done.by) && done.by.github !== me ? `<br><br>${waBtn(done.by, `Hallo ${done.by.name}, ich habe ${eur(done.total)} abgelehnt${reason ? ": " + reason : ""}. Bitte in der Kasse-App prüfen: ${appUrl()}`)}` : ""));
+  else showNotice("Abgelehnt", `Der Kassierer sieht die Ablehnung in der App und schickt dir den Betrag bei Bedarf korrigiert neu.` + (hasPhone(done.by) && done.by.github !== me ? `<br><br>${waBtn(done.by, `Hallo ${done.by.name}, ich habe ${eur(done.total)} abgelehnt${reason ? ": " + reason : ""}. Bitte in der Kasse-App prüfen: ${appUrl()}`)}` : ""));
 }
 
 function fillAmt(github, a) { const el = document.getElementById("amt-" + github); if (el) { const cur = parseFloat(String(el.value).replace(",", ".")) || 0; el.value = (Math.round((cur + a) * 100) / 100).toFixed(2).replace(".", ","); el.focus(); } }
@@ -942,6 +942,61 @@ function correctDeclined(ref) {
   $("#inv-corr").innerHTML = `Korrektur für <b>${esc(d.name)}</b>, ${esc(d.title)}, bisher ${eur(d.amount)}${d.reason ? `<br>Grund: „${esc(d.reason)}“` : ""}<br>Betrag anpassen und In Rechnung stellen.`;
   det.scrollIntoView({ block: "start" });
 }
+// Abgelehnte Buchung: Kassierer ändert die Artikel, der Benutzer bekommt sie neu zur Zustimmung
+let fix = null;   // { d, was, items }
+function fixCatalog() {
+  const roll = r => ({ article: r.id, name: r.name, price: rollPrice(r), countOnly: true }), art = a => ({ article: a.id, name: a.name, price: a.price }), on = l => (l || []).filter(x => !x.hidden);
+  return [...on(config.rolls).map(roll), ...(sundayOn() ? sundayItems().map(b => ({ article: "b-" + b.id, name: b.name, price: b.price, countOnly: true })) : []), ...on(config.meals).map(art), ...on(config.snacks).map(art), ...on(config.drinks).map(art), ...extraList().map(v => ({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v }))];
+}
+function openFix(ref) {
+  const d = declinedList().find(x => x.ref === ref), x = d && listBy(e => e.user === d.user && e.status === "declined").find(v => v.key === d.key);
+  if (!x) return;
+  fix = { d, was: sum(x.e), items: x.e.items.map(i => ({ ...i })) };
+  showNotice("Artikel anpassen", "");
+  drawFix();
+}
+function fixQty(k, n) { const i = fix.items[k]; i.qty = Math.max(0, i.qty + n); drawFix(); }
+function fixAdd(k) { fix.items.push({ ...fixCatalog()[k], qty: 1 }); drawFix(); }
+function drawFix() {
+  const box = document.querySelector("#notice .card");
+  if (!box || !fix) return;
+  const { d, was, items } = fix, tot = sum({ items }), cat = fixCatalog(), sc = document.querySelector("#notice .sheet").scrollTop;
+  box.innerHTML = `<h2 style="margin-top:0">Artikel anpassen</h2>
+    <div class="mut"><b style="color:#fff">${esc(d.name)}</b> · ${esc(d.title)}${d.reason ? `<br>„${esc(d.reason)}“` : ""}</div>
+    ${items.map((i, k) => `<div class="fixr ${i.qty ? "" : "off"}"><span>${esc(i.name || i.article)}<small>${eur(i.price)}</small></span><button aria-label="weniger" onclick="fixQty(${k},-1)" ${i.qty ? "" : "disabled"}>−</button><b>${i.qty}</b><button aria-label="mehr" onclick="fixQty(${k},1)">+</button></div>`).join("")}
+    <div class="mut" style="margin:14px 0 6px">Artikel hinzufügen</div>
+    <div class="fixa">${cat.map((c, k) => items.some(i => i.article === c.article && i.price === c.price) ? "" : `<button onclick="fixAdd(${k})">+ ${esc(c.name)}</button>`).join("")}</div>
+    <div class="row sum"><span class="l" style="text-align:left"><b>Neue Summe</b><small>vorher ${eur(was)}</small></span><b>${eur(tot)}</b></div>
+    <button class="primary" ${tot > 0 ? "" : "disabled"} onclick="sendFix()">Neu senden · ${eur(tot)}</button>
+    ${tot > 0 ? "" : `<div class="mut" style="margin-top:6px">Ohne Artikel bitte „Nicht berechnen, erledigt“ benutzen.</div>`}
+    <button onclick="closeNotice()">Abbrechen</button>`;
+  document.querySelector("#notice .sheet").scrollTop = sc;
+}
+const closeNotice = () => { fix = null; const n = document.querySelector("#notice"); if (n) n.remove(); };
+async function sendFix() {
+  if (!fix) return;
+  const { d, was } = fix, items = fix.items.filter(i => i.qty > 0), at = new Date().toISOString();
+  if (!items.length) return;
+  closeNotice();
+  let ok = false;
+  await act("Anpassen", async () => {
+    const u = await readJson("users.json", CFG.dataRepo), me = ((u && u.data) || []).find(v => v.github === d.user);
+    if (me && (me.charged || []).includes(d.key)) throw bizErr("Der Betrag wurde inzwischen schon abgebucht.");
+    setDay(d.date, await updateJson(`days/${d.date}.json`, (day, unsure) => {
+      const all = (day && day.entries) || [], e = all.find(x => x.user === d.user && dayKey(d.date, x) === d.key);
+      if (!e || e.status !== "declined" || e.resolved) {
+        if (unsure && all.some(x => x.user === d.user && x.pushedAt === at)) return SKIP;   // eigener Versuch wurde schon gespeichert
+        throw bizErr("Diese Ablehnung wurde inzwischen schon bearbeitet.");
+      }
+      e.items = items; e.status = "pushed"; e.pushedAt = at; e.pushedBy = session.github; e.pushedByName = session.name;
+      e.fixed = { by: session.name, at, was };
+      delete e.log; delete e.reason; delete e.respondedAt; delete e.total;   // gilt jetzt als eine Buchung mit den neuen Artikeln
+      return day;
+    }, `Artikel angepasst für ${d.name}: ${eur(was)} → ${eur(sum({ items }))}`, CFG.dataRepo));
+    ok = true;
+  });
+  if (ok) showNotice("Neu gesendet", `${esc(d.name)} bekommt <b>${eur(sum({ items }))}</b> zur Zustimmung.`);
+}
 async function dropDeclined(ref) {
   const d = declinedList().find(x => x.ref === ref);
   if (!d || !confirm(`${d.name}, ${d.title}: ${eur(d.amount)} nicht berechnen und als erledigt abhaken?`)) return;
@@ -962,7 +1017,7 @@ async function withdrawInvoice(id) {
 }
 const declinedHtml = () => {
   const l = declinedList();
-  return l.length ? `<div class="card pending"><h3>Abgelehnt – bitte prüfen</h3>${l.map(d => `<div class="dec"><div class="row" style="border:0;padding-bottom:2px"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div><button class="primary" data-ref="${esc(d.ref)}" onclick="correctDeclined(this.dataset.ref)">Korrigierte Rechnung stellen</button><button data-ref="${esc(d.ref)}" onclick="dropDeclined(this.dataset.ref)">Nicht berechnen, erledigt</button></div>`).join("")}</div>` : "";
+  return l.length ? `<div class="card pending"><h3>Abgelehnt – bitte prüfen</h3>${l.map(d => `<div class="dec"><div class="row" style="border:0;padding-bottom:2px"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div><button class="primary" data-ref="${esc(d.ref)}" onclick="${d.inv ? "correctDeclined" : "openFix"}(this.dataset.ref)">${d.inv ? "Korrigierte Rechnung stellen" : "Artikel anpassen"}</button><button data-ref="${esc(d.ref)}" onclick="dropDeclined(this.dataset.ref)">Nicht berechnen, erledigt</button></div>`).join("")}</div>` : "";
 };
 
 
@@ -1565,6 +1620,7 @@ const pendingDayCard = ({ e, date, key }) => `
     <div class="card pending">
       <h3>Tagesabschluss 24er ${dLabel(date)}</h3>
       <div class="mut" style="margin:-6px 0 8px">von ${esc(e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy)}</div>
+      ${e.fixed ? `<div class="mut" style="margin:-4px 0 8px;color:var(--amber)">Vom Kassierer angepasst, vorher ${eur(e.fixed.was)}</div>` : ""}
       ${itemRows(e)}
       <div class="row sum"><b>Summe</b><b>${eur(sum(e))}</b></div>${payBtns(key, "Zustimmen")}
     </div>`;
@@ -1882,7 +1938,8 @@ function liveHtml() {
   });
   const rows = [
     ...gRows,
-    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ guest: !!e.guest, name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
+    ...(todayFile.entries || []).filter(e => e.guest).map(e => ({ guest: true, name: e.name, text: "", amount: sum(e), status: e.status })),   // schon kassierte Gäste
+    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
   if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
