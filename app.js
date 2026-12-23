@@ -1332,7 +1332,7 @@ function render() {
   if (todayFile.date !== dayStr()) { todayFile = { date: dayStr(), entries: [] }; lastLoad = lastFull = 0; setTimeout(tick, 0); }   // neuer Dienst: alten Stand nicht mehr anzeigen
   lastPopupCheck = 0;
   const isGuest = session.role === "guest";
-  if (isGuest) activeTab = "eintragen";
+  if (isGuest && activeTab !== "historie") activeTab = "eintragen";
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -1344,7 +1344,7 @@ function render() {
   if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
   if (session.role === "admin") tabs.push(["admin", "Admin", "tools"]);
 
-  if (isGuest) tabs.splice(0, tabs.length, ["eintragen", "Eintragen", "plus"]);
+  if (isGuest) tabs.splice(0, tabs.length, ["eintragen", "Eintragen", "plus"], ["historie", "Historie", "history"]);
   window._tabs = tabs.map(t => t[0]);
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
@@ -1354,7 +1354,7 @@ function render() {
     </div>
     <main id="main" class="${window._dir === 1 ? "in-r" : window._dir === -1 ? "in-l" : ""}"></main>
     <div class="ver">Version ${VERSION}</div>
-    <nav ${isGuest ? 'hidden' : ""}>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}${t[0] === "kasse" ? `<i class="nb" hidden></i>` : ""}</button>`).join("")}</nav>`;
+    <nav>${tabs.map(t => `<button class="${t[0] === activeTab ? "on" : ""}" onclick="setTab('${t[0]}')">${ico(t[2])}${t[1]}${t[0] === "kasse" ? `<i class="nb" hidden></i>` : ""}</button>`).join("")}</nav>`;
   updateBadge();
 
   window._dir = 0;
@@ -1395,7 +1395,7 @@ async function tick(force) {
     else await loadLight();
     if (session === s && !busyN && !booking && !responding && !pressT) {
       if (activeTab === "kasse") updateKasse();
-      else if (before !== stateSnap() && !modalOpen() && ["eintragen", "broetchen"].includes(activeTab)) render();
+      else if (before !== stateSnap() && !modalOpen() && (guest || ["eintragen", "broetchen"].includes(activeTab))) render();
       updateBadge();
       checkPopups();
       checkUpdate();
@@ -1673,18 +1673,22 @@ const resLabel = r => r.how === "corrected" ? "neu berechnet" : "erledigt";
 let histScope = "mine";
 async function renderHistorie() {
   const main = document.querySelector("#main");
-  const scopeBar = session.role === "user" ? "" : `<div class="seg"><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Eigene</button><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte DG</button></div>`;
+  const isGuest = session.role === "guest";   // Gast: nur die eigenen Bestellungen aus dem Gast-Repo
+  const scopeBar = session.role === "user" || isGuest ? "" : `<div class="seg"><button class="${histScope === "mine" ? "on" : ""}" onclick="histScope='mine';renderHistorie()">Eigene</button><button class="${histScope === "all" ? "on" : ""}" onclick="histScope='all';renderHistorie()">Gesamte DG</button></div>`;
   main.innerHTML = `<h2>Historie</h2>${scopeBar}${loading("Lade Daten …")}`;
-  const files = await listDayFiles();
-  const isUser = session.role === "user" || histScope === "mine";
+  const files = isGuest ? [] : await listDayFiles();
+  const isUser = session.role === "user" || isGuest || histScope === "mine";
   let credits = [];
-  try { credits = (await loadCredits()).filter(c => !isUser || c.user === session.github); } catch (e) {}
+  if (!isGuest) try { credits = (await loadCredits()).filter(c => !isUser || c.user === session.github); } catch (e) {}
   let invs = [];
-  try { invs = (await loadInvoices()).filter(i => i.status !== "pending" && (!isUser || i.user === session.github)); } catch (e) {}
+  if (!isGuest) try { invs = (await loadInvoices()).filter(i => i.status !== "pending" && (!isUser || i.user === session.github)); } catch (e) {}
 
   // Tage zusammenführen: Buchungen aus den Tagesdateien + Gutschriften
   const days = {};
-  for (const day of (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean)) {
+  const dayFiles = isGuest
+    ? (session.user.orders || []).filter(o => (o.items || []).length).map(o => ({ date: o.date, entries: [{ ...o, user: session.github, name: session.name, status: o.status === "paid" ? "approved" : "open" }] }))
+    : (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean);
+  for (const day of dayFiles) {
     for (const e of day.entries.filter(e => !isUser || e.user === session.github).flatMap(bookings)) {
       const k = e.createdAt ? isoDay(new Date(e.createdAt)) : day.date;   // Datum der Buchung, nicht des Dienstes
       (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
