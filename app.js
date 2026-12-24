@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.23-12";
+const VERSION = "26.12.24-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -720,7 +720,7 @@ let booking = false;
 const openG = { sd: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
 const sundayItems = () => (config.sunday && config.sunday.items && config.sunday.items.length ? config.sunday.items : [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }]);
-const sundayOn = () => !!(config.sunday && config.sunday.active);
+const sundayOn = () => !!(config.sunday && config.sunday.active && (!config.sunday.until || Date.now() < Date.parse(config.sunday.until)));
 const rollPrice = r => r.price ?? config.breakfast.price;
 function cartItems() {
   const items = [];
@@ -2270,7 +2270,7 @@ async function saveGuestTok() {
 async function toggleSunday() {
   const on = !sundayOn();
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; if (!c.sunday.items) c.sunday.items = sundayItems(); return c; }, "Knobibaguette Sonntag " + (on ? "an" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (!c.sunday.items) c.sunday.items = sundayItems(); return c; }, "Knobibaguette Sonntag " + (on ? "an" : "aus") + " – " + session.name);
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
@@ -2314,7 +2314,7 @@ async function renderKasse() {
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="amts">${[10, 15, 30, 50].map(a => `<button class="primary" onclick="fillAmt('${u.github}',${a})">${a} €</button>`).join("")}</div>
       <div class="eig duo"><input id="amt-${u.github}" type="text" inputmode="numeric" placeholder="z.B. 2000 = 20,00" oninput="fmtMoney(this)">
-        <button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button><button onclick="bookTopUp('${u.github}', true)">Abziehen</button></div>
+        <button onclick="bookTopUp('${u.github}', true)">Abziehen</button><button class="primary" onclick="bookTopUp('${u.github}')">Aufladen</button></div>
     </details>`).join("")}
     <div id="tu-list"></div>
     </details>
