@@ -610,7 +610,7 @@ main:has(>#push-box)>div[id]:empty{display:none}
 .hrow .hi .hn{display:block;white-space:normal;overflow-wrap:anywhere;color:#fff;margin-bottom:3px}
 
 /* Kassenbon: Wappen links, Anschrift und Titel rechts daneben */
-.b-head{display:grid;grid-template-columns:66px minmax(0,1fr);gap:10px;text-align:center;align-items:center;margin-bottom:10px}
-.b-head .b-logo{margin:0 0 0 -9px;width:66px}
+.b-head{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;text-align:center;align-items:center;margin-bottom:10px}
+.b-head .b-logo{margin:0 0 0 12px;width:66px}
 .b-head small{display:block;font-size:14px;line-height:1.24;color:inherit}
 .bon .b-head h3{text-align:center;margin:9px 0 3px;letter-spacing:.03em}
