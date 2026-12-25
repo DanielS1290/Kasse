@@ -1,6 +1,6 @@
 @font-face{font-family:'Rubik';font-style:normal;font-weight:300 900;font-display:swap;src:url(rubik.woff2) format('woff2')}
-/* Farben nach dem Wappen: Nachtblau (Schild), Flammengelb (Schrift und Flamme), Rot und Weiß */
-:root{color-scheme:dark;--bg:#0c1224;--card:#172039;--card2:#273357;--line:rgba(158,178,235,.18);--mut:#9ba7c7;--blue:#6f8df2;--flame:#ffb835;--ink:#141a2e;--green:#62dc92;--amber:#ffb835;--red:#ff8f8a;--fire:#ff6a3d}
+/* Nachtblau aus dem Wappen; --accent = Blau für Knöpfe, Auswahl und aktiven Tab; Gelb nur für Offenes und Hinweise */
+:root{color-scheme:dark;--bg:#0c1224;--card:#172039;--card2:#273357;--line:rgba(158,178,235,.18);--mut:#9ba7c7;--blue:#6f8df2;--accent:#2563eb;--flame:#ffb835;--ink:#141a2e;--green:#62dc92;--amber:#ffb835;--red:#ff8f8a;--fire:#ff6a3d}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{font-family:'Rubik',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0 auto;background:var(--bg);color:#fff;max-width:520px;padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 svg.i{width:24px;height:24px;fill:currentColor;display:block;margin:0 auto 3px}
@@ -410,11 +410,11 @@ nav .nb[hidden]{display:none}
 html{background:var(--bg)}
 /* Beträge untereinander exakt bündig */
 .row b,.hrow .tm,.hrow .ha,.kpi b,.tbl td,.hb b,.daybar,.opt small,.fixr b,.ub{font-variant-numeric:tabular-nums}
-:focus-visible{outline:2px solid var(--flame);outline-offset:2px}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
-/* Knöpfe: Gelb = Hauptaktion, Blau = Nebenaktion, Rot nur getönt */
+/* Knöpfe: kräftiges Blau = Hauptaktion, gedämpftes Blau = Nebenaktion, Rot nur getönt */
 button{border-radius:14px}
-button.primary{background:var(--flame);color:var(--ink)}
+button.primary{background:var(--accent);color:#fff}
 button.primary:disabled{background:var(--card2);color:var(--mut);opacity:.7}
 button.ok{background:#157a45}
 button.bad,button.bad.sm{background:rgba(255,96,88,.17);color:#ffa7a2}
@@ -425,7 +425,7 @@ a.wa{background:#0f7a6e}
 /* Eingabefelder: vertieft mit Rand, damit sie nicht wie Knöpfe aussehen */
 input,select,textarea,.pickbtn{background-color:#0a1020;box-shadow:inset 0 0 0 1px rgba(158,178,235,.3);border-radius:14px}
 input::placeholder{color:#7d89aa}
-input[type=checkbox]{accent-color:var(--flame);box-shadow:none}
+input[type=checkbox]{accent-color:var(--accent);box-shadow:none}
 input[readonly]{box-shadow:none}
 
 /* Kopf */
@@ -449,7 +449,7 @@ input[readonly]{box-shadow:none}
 .chip.approved{background:rgba(98,220,146,.15)}
 .chip.declined{background:rgba(255,96,88,.17)}
 
-/* Eintragen: Kacheln liegen direkt auf der Seite, Bild oben, Auswahl gelb umrandet */
+/* Eintragen: Kacheln liegen direkt auf der Seite, Bild oben, Auswahl blau mit weißem Rand */
 main>div.card:has(>.grid3),main>div.card:has(>.grid4){background:none;padding:0;border-radius:0;margin:0 0 12px}
 main>div.card:has(>.grid3) .opt,main>div.card:has(>.grid4) .opt{background:var(--card)}
 main>details.card.ud{margin:12px 0}
@@ -459,8 +459,9 @@ main>details.card.ud{margin:12px 0}
 .grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid3 .opt:has(img){min-height:112px;padding:12px 4px}
 .opt img.mug.roll{height:38px}
-main>div.card:has(>.opt,>div) .opt.sel,.opt.sel{background:#2f3f72;box-shadow:inset 0 0 0 2px var(--flame)}
-.opt .badge{background:var(--flame);color:var(--ink);font-weight:800;box-shadow:0 0 0 3px var(--bg)}
+main>div.card:has(>.opt,>div) .opt.sel,.opt.sel{background:var(--accent);box-shadow:inset 0 0 0 2px #fff}
+.opt.sel small{color:#e3eaff}
+.opt .badge{background:var(--accent);color:#fff;font-weight:800;box-shadow:0 0 0 3px var(--bg)}
 details .opt .badge{box-shadow:0 0 0 3px var(--card)}
 main>div.card:has(>.grid3) .opt.done{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--mut)}
 .opt.done img{opacity:.45}
@@ -486,7 +487,7 @@ main>details.card.ud[open]>summary{margin-bottom:14px}
 /* Umschalter als eine Leiste */
 .seg{gap:4px;padding:4px;border-radius:16px;background:var(--card)}
 .seg button{background:none;border-radius:12px}
-.seg button.on{background:#3a4876;color:#fff}
+.seg button.on{background:var(--accent);color:#fff}
 
 /* Übersicht */
 .ov-t th.mt,.ov-t td.mt,.ov-t th.mt+th,.ov-t td.mt+td{border-left-color:rgba(158,178,235,.5)}
@@ -498,15 +499,15 @@ main>details.card.ud[open]>summary{margin-bottom:14px}
 /* Meldungen und Warten */
 .modal{background:rgba(5,8,18,.92)}
 #busy{background:rgba(5,8,18,.75)}
-.spin{border-color:var(--card2);border-top-color:var(--flame)}
+.spin{border-color:var(--card2);border-top-color:#3b82f6}
 #status{background:var(--card2)}
 
-/* Navigation: aktives Symbol gelb hinterlegt */
+/* Navigation: aktives Symbol blau hinterlegt */
 nav{z-index:6;background:#111930;border-top-color:rgba(158,178,235,.14)}
 nav button{border-top:0;padding:7px 0 8px}
 nav svg.i{box-sizing:content-box;padding:4px 11px;margin-bottom:2px;border-radius:14px}
 nav button.on{color:#fff}
-nav button.on svg.i{color:var(--flame);background:#2f3f72}
+nav button.on svg.i{color:#fff;background:var(--accent)}
 nav .nb{background:#e0352e}
 
 /* Schmale Handys */
@@ -538,7 +539,7 @@ summary:has(>.si)::after{position:absolute;right:8px;top:14px;margin:0}
 details.card.ud:has(>summary>.si){padding:11px 14px}
 details.card.ud[open]:has(>summary>.si){padding-bottom:16px}
 main>details.card.ud:has(>summary>.si)+details.card.ud{margin-top:-6px}
-details.card.ud[open]>summary>.si{background:#2f3f72;color:var(--flame)}
+details.card.ud[open]>summary>.si{background:var(--accent);color:#fff}
 
 /* Kasse: Anteil bezahlt, wartet, noch offen */
 .pbar{display:flex;gap:2px;height:10px;margin:4px 0 10px}
