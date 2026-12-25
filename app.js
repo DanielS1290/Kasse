@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-9";
+const VERSION = "26.12.25-10";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1772,7 +1772,7 @@ function loyalty(total) {
 function bon(o) {
   const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + "11269" : "";   // Zeitpunkt + immer 11269
   return `<div class="bon">
-    ${o.short ? `<h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}` : `<div class="b-head"><img class="b-logo" src="wappen-bon.png?v=1" alt=""><div><small>FRW 10<br>Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</small><h3>${o.title}</h3>${o.sub || ""}</div></div>`}
+    ${o.short ? `<h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}` : `<div class="b-head"><img class="b-logo" src="wappen-bon.png?v=1" alt=""><div><small>FRW 10/1<br>Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</small><h3>${o.title}</h3>${o.sub || ""}</div></div>`}
     ${o.body}
     ${bRow(o.total < 0 ? "Gutschrift" : "zu zahlen", num(Math.abs(o.total)), "b-sum")}
     ${o.after || ""}
@@ -1784,7 +1784,7 @@ function bon(o) {
     ${o.short || !nr ? "" : loyalty(o.total)}
   </div>`;
 }
-const bBal = amount => bRow("Guthaben jetzt", num(session.user.balance)) + bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
+const bBal = amount => bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
 
 // ----- TAB: KONTO -----
 const payBtns = (key, yes) => `<div class="b-btns">
