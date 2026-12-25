@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-4";
+const VERSION = "26.12.25-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1762,16 +1762,16 @@ function barcode(digits) {
 function bon(o) {
   const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + String(Math.round(Math.abs(o.total) * 100)).padStart(5, "0") : "";
   return `<div class="bon">
-    ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">Essensliste FRW 10/1<br>Feuerwache 10, Frankfurt am Main</div>`}
+    ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">Essensliste FRW 10/1<br>FRW 10, Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</div>`}
     <h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}
     ${o.body}
     ${bRow(o.total < 0 ? "Gutschrift" : "zu zahlen", num(Math.abs(o.total)), "b-sum")}
     ${o.after || ""}
     ${o.short || !nr ? "" : `<div class="b-line"></div><div class="b-mid">${nr}</div>${nr.length % 2 ? "" : barcode(nr)}`}
     ${nr && !o.short ? `<div class="b-row"><span>${new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</span><span>${hhmm(o.at)} Uhr</span></div>` : ""}
-    ${o.by ? `<div>Es bediente dich: ${esc(o.by)}</div>` : ""}
+    ${o.by ? `<div>Es kassierte dich: ${esc(o.by)}</div>` : ""}
     <div class="b-star" aria-hidden="true">${"*".repeat(60)}</div>
-    <div class="b-mid">${o.foot || "VIELEN DANK UND BIS BALD!<br>Einer für alle, alle für einen"}</div>
+    <div class="b-mid">${o.foot || "VIELEN DANK UND BIS BALD!"}</div>
   </div>`;
 }
 const bBal = amount => bRow("Guthaben jetzt", num(session.user.balance)) + bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
