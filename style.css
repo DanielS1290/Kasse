@@ -599,8 +599,18 @@ main:has(>#push-box)>h2{margin:8px 0 6px}
 main:has(>#push-box)>div[id]{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 main:has(>#push-box)>div[id]:empty{display:none}
 #push-box button{height:58px;padding:0 14px;border-radius:20px}
-.card.one-line{padding:11px 14px}
-.card.one-line .row{min-height:36px}
-.card.one-line button.sm{padding-top:0;padding-bottom:0;height:34px}
 .hrow .ha.pos,.hrow .ha.neg{line-height:22px;white-space:nowrap}
 .b-gap{margin-top:8px}
+
+/* Historie: vier Spalten, Uhrzeit in der Mitte, Betrag rechts */
+.hrow,.hrow.own,.hrow:not(.own){grid-template-columns:minmax(0,5fr) 38px minmax(80px,3fr) minmax(58px,2fr);gap:6px}
+.hrow .hr,.hrow.own .hr{align-items:center;text-align:center}
+.hrow .hr .chip,.hrow.own .hr .chip,.hrow:not(.own) .hr .chip{min-width:80px;padding:0 4px;font-size:12px}
+.hrow .ha{padding-right:0;justify-self:end;line-height:22px;white-space:nowrap}
+.hrow .hi .hn{display:block;white-space:normal;overflow-wrap:anywhere;color:#fff;margin-bottom:3px}
+
+/* Kassenbon: Wappen links, Anschrift und Titel rechts daneben */
+.b-head{display:grid;grid-template-columns:92px minmax(0,1fr);gap:14px;align-items:center;margin-bottom:10px}
+.b-head .b-logo{margin:0}
+.b-head small{display:block;font-size:14px;line-height:1.24;color:inherit}
+.bon .b-head h3{text-align:left;margin:9px 0 3px;letter-spacing:.03em}
