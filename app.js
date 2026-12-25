@@ -1760,7 +1760,7 @@ function barcode(digits) {
 }
 // o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
 // Treueprogramm auf dem Bon: reiner Spaß, es wird nichts gespeichert und nichts eingelöst. 10 Punkte je Euro, angezeigt wird die nächste noch nicht erreichte Prämie.
-const LOYAL = [[50, "1 x Ordnungsdienst (nicht übertragbar)"], [100, "1 x Mitleid vom Kassierer"], [125, "1 warmer Händedruck"], [150, "1 Brötchen vom Vortag"], [200, "1 Kaffee, bereits kalt"], [300, "1 x beim Mittagessen vordrängeln"]];
+const LOYAL = [[50, "1 x Ordnungsdienst"], [100, "1 x Mitleid vom Kassierer"], [125, "1 warmer Händedruck"], [150, "1 Brötchen vom Vortag"], [200, "1 Kaffee, bereits kalt"], [300, "1 x beim Mittagessen vordrängeln"]];
 function loyalty(total) {
   const pts = Math.max(0, Math.round(total * 10)), n = Math.floor(pts / 300) + 1;
   const [need, prize] = LOYAL.find(l => l[0] > pts) || [300 * n, n + " x beim Mittagessen vordrängeln"];
