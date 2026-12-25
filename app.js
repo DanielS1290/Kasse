@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-1";
+const VERSION = "26.12.25-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -453,13 +453,13 @@ function renderExtKonto() {
   const u = session.user;
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big"><b class="${gOpenSum(u) < 0 ? "pos" : ""}">${eur(Math.abs(gOpenSum(u)))}</b><span>${gOpenSum(u) < 0 ? "bekommst du zurück" : "noch zu bezahlen"}</span></div>
+    <div class="kpi big hero"><b class="${gOpenSum(u) < 0 ? "pos" : ""}">${eur(Math.abs(gOpenSum(u)))}</b><span>${gOpenSum(u) < 0 ? "bekommst du zurück" : "noch zu bezahlen"}</span></div>
     <div class="mut" style="text-align:center;margin:8px 0 14px">Deine Beträge sammeln sich an. Der Kassierer meldet sich, wenn du bezahlen sollst.</div>
     ${extPayCard() || (gOpenOrders(u).length ? `<div class="card"><h3>Offene Buchungen</h3>${gOpenOrders(u).map(extOrderRow).join("")}</div>` : "")}
-    <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
+    <div class="card" style="margin-top:26px"><h3>${si("lock")}Meine PIN</h3>
       <button style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
-    <div class="card"><h3>Angemeldet als ${esc(gName(u))}</h3>
+    <div class="card"><h3>${si("user")}Angemeldet als ${esc(gName(u))}</h3>
       <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
     </div>`;
 }
@@ -1260,6 +1260,28 @@ const ICON = {
   chart: "M22,21H2V3H4V19H6V10H10V19H12V6H16V19H18V14H22V21Z",
   tools: "M21.71 20.29L20.29 21.71A1 1 0 0 1 18.88 21.71L7 9.85A3.81 3.81 0 0 1 6 10A4 4 0 0 1 2.22 4.7L4.76 7.24L5.29 6.71L6.71 5.29L7.24 4.76L4.7 2.22A4 4 0 0 1 10 6A3.81 3.81 0 0 1 9.85 7L21.71 18.88A1 1 0 0 1 21.71 20.29M2.29 18.88A1 1 0 0 0 2.29 20.29L3.71 21.71A1 1 0 0 0 5.12 21.71L10.59 16.25L7.76 13.42M20 2L16 4V6L13.83 8.17L15.83 10.17L18 8H20L22 4Z"
 };
+// Symbole der Abschnitte (Kasse, Konto, Statistik, Admin)
+const SECT = {
+  paid: "M21.1,12.5L22.5,13.91L15.97,20.5L12.5,17L13.9,15.59L15.97,17.67L21.1,12.5M10,17L13,20H3V18C3,15.79 6.58,14 11,14L12.89,14.11L10,17M11,4A4,4 0 0,1 15,8A4,4 0 0,1 11,12A4,4 0 0,1 7,8A4,4 0 0,1 11,4Z",
+  wallet: "M21,18V19A2,2 0 0,1 19,21H5C3.89,21 3,20.1 3,19V5A2,2 0 0,1 5,3H19A2,2 0 0,1 21,5V6H12C10.89,6 10,6.9 10,8V16A2,2 0 0,0 12,18M12,16H22V8H12M16,13.5A1.5,1.5 0 0,1 14.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,12A1.5,1.5 0 0,1 16,13.5Z",
+  school: "M12,3L1,9L12,15L21,10.09V17H23V9M5,13.18V17.18L12,21L19,17.18V13.18L12,17L5,13.18Z",
+  guests: "M16 17V19H2V17S2 13 9 13 16 17 16 17M12.5 7.5A3.5 3.5 0 1 0 9 11A3.5 3.5 0 0 0 12.5 7.5M15.94 13A5.32 5.32 0 0 1 18 17V19H22V17S22 13.37 15.94 13M15 4A3.39 3.39 0 0 0 13.07 4.59A5 5 0 0 1 13.07 10.41A3.39 3.39 0 0 0 15 11A3.5 3.5 0 0 0 15 4Z",
+  group: "M12,5.5A3.5,3.5 0 0,1 15.5,9A3.5,3.5 0 0,1 12,12.5A3.5,3.5 0 0,1 8.5,9A3.5,3.5 0 0,1 12,5.5M5,8C5.56,8 6.08,8.15 6.53,8.42C6.38,9.85 6.8,11.27 7.66,12.38C7.16,13.34 6.16,14 5,14A3,3 0 0,1 2,11A3,3 0 0,1 5,8M19,8A3,3 0 0,1 22,11A3,3 0 0,1 19,14C17.84,14 16.84,13.34 16.34,12.38C17.2,11.27 17.62,9.85 17.47,8.42C17.92,8.15 18.44,8 19,8M5.5,18.25C5.5,16.18 8.41,14.5 12,14.5C15.59,14.5 18.5,16.18 18.5,18.25V20H5.5V18.25M0,20V18.5C0,17.11 1.89,15.94 4.45,15.6C3.86,16.28 3.5,17.22 3.5,18.25V20H0M24,20H20.5V18.25C20.5,17.22 20.14,16.28 19.55,15.6C22.11,15.94 24,17.11 24,18.5V20Z",
+  register: "M2,17H22V21H2V17M6.25,7H9V6H6V3H14V6H11V7H17.8C18.8,7 19.8,8 20,9L20.5,16H3.5L4.05,9C4.05,8 5.05,7 6.25,7M13,9V11H18V9H13M6,9V10H8V9H6M9,9V10H11V9H9M6,11V12H8V11H6M9,11V12H11V11H9M6,13V14H8V13H6M9,13V14H11V13H9M7,4V5H13V4H7Z",
+  bill: "M3,22L4.5,20.5L6,22L7.5,20.5L9,22L10.5,20.5L12,22L13.5,20.5L15,22L16.5,20.5L18,22L19.5,20.5L21,22V2L19.5,3.5L18,2L16.5,3.5L15,2L13.5,3.5L12,2L10.5,3.5L9,2L7.5,3.5L6,2L4.5,3.5L3,2M18,9H6V7H18M18,13H6V11H18M18,17H6V15H18V17Z",
+  credit: "M15 15V17H18V20H20V17H23V15H20V12H18V15M14.97 11.61C14.85 10.28 13.59 8.97 12 9C10.3 9.03 9 10.3 9 12C9 13.7 10.3 14.94 12 15C12.38 15 12.77 14.92 13.14 14.77C13.41 13.67 13.86 12.63 14.97 11.61M13 16H7C7 14.9 6.11 14 5 14V10C6.11 10 7 9.11 7 8H17C17 9.11 17.9 10 19 10V10.06C19.67 10.06 20.34 10.18 21 10.4V6H3V18H13.32C13.1 17.33 13 16.66 13 16Z",
+  tag: "M5.5,7A1.5,1.5 0 0,1 4,5.5A1.5,1.5 0 0,1 5.5,4A1.5,1.5 0 0,1 7,5.5A1.5,1.5 0 0,1 5.5,7M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.89,2 2,2.89 2,4V11C2,11.55 2.22,12.05 2.59,12.41L11.58,21.41C11.95,21.77 12.45,22 13,22C13.55,22 14.05,21.77 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.44 21.77,11.94 21.41,11.58Z",
+  wa: "M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 15 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.71C7 10.93 7.89 12.1 8 12.27C8.14 12.44 9.76 14.94 12.25 16C12.84 16.27 13.3 16.42 13.66 16.53C14.25 16.72 14.79 16.69 15.22 16.63C15.7 16.56 16.68 16.03 16.89 15.45C17.1 14.87 17.1 14.38 17.04 14.27C16.97 14.17 16.81 14.11 16.56 14C16.31 13.86 15.09 13.26 14.87 13.18C14.64 13.1 14.5 13.06 14.31 13.3C14.15 13.55 13.67 14.11 13.53 14.27C13.38 14.44 13.24 14.46 13 14.34C12.74 14.21 11.94 13.95 11 13.11C10.26 12.45 9.77 11.64 9.62 11.39C9.5 11.15 9.61 11 9.73 10.89C9.84 10.78 10 10.6 10.1 10.45C10.23 10.31 10.27 10.2 10.35 10.04C10.43 9.87 10.39 9.73 10.33 9.61C10.27 9.5 9.77 8.26 9.56 7.77C9.36 7.29 9.16 7.35 9 7.34C8.86 7.34 8.7 7.33 8.53 7.33Z",
+  key: "M22,18V22H18V19H15V16H12L9.74,13.74C9.19,13.91 8.61,14 8,14A6,6 0 0,1 2,8A6,6 0 0,1 8,2A6,6 0 0,1 14,8C14,8.61 13.91,9.19 13.74,9.74L22,18M7,5A2,2 0 0,0 5,7A2,2 0 0,0 7,9A2,2 0 0,0 9,7A2,2 0 0,0 7,5Z",
+  qr: "M3,11H5V13H3V11M11,5H13V9H11V5M9,11H13V15H11V13H9V11M15,11H17V13H19V11H21V13H19V15H21V19H19V21H17V19H13V21H11V17H15V15H17V13H15V11M19,19V15H17V19H19M15,3H21V9H15V3M17,5V7H19V5H17M3,3H9V9H3V3M5,5V7H7V5H5M3,15H9V21H3V15M5,17V19H7V17H5Z",
+  db: "M12,3C7.58,3 4,4.79 4,7C4,9.21 7.58,11 12,11C16.42,11 20,9.21 20,7C20,4.79 16.42,3 12,3M4,9V12C4,14.21 7.58,16 12,16C16.42,16 20,14.21 20,12V9C20,11.21 16.42,13 12,13C7.58,13 4,11.21 4,9M4,14V17C4,19.21 7.58,21 12,21C16.42,21 20,19.21 20,17V14C20,16.21 16.42,18 12,18C7.58,18 4,16.21 4,14Z",
+  reset: "M13,3A9,9 0 0,0 4,12H1L4.89,15.89L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3Z",
+  lock: "M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
+  phone: "M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z",
+  bread: "M5 22C3.68 22 3.15 19.64 3.04 18.7A5.56 5.56 0 0 1 3.36 16A2.5 2.5 0 0 1 5.23 14.38C6.4 14.18 7.23 14.88 8.29 15.12A1.21 1.21 0 0 0 9.85 13.75C9.41 12.03 6.28 12 5 12C5 10.14 7.04 9.9 8.5 10.04A10.8 10.8 0 0 1 11.04 10.6C11.54 10.77 12.12 11.2 12.67 11.16C13.5 11.09 13.67 10.23 13.31 9.6C12.44 8.12 9.97 8 8.5 8C8.5 6 10.23 5.62 11.89 5.92A11.58 11.58 0 0 1 14.38 6.71C14.89 6.93 15.5 7.35 16.06 7.16C17.5 6.72 16 5.18 15.36 4.81A6.6 6.6 0 0 0 13.94 4.23C13.4 4.07 12.74 4.13 13.23 3.5A5.13 5.13 0 0 1 15.96 2.26C17.85 1.82 20.46 1.74 20.92 4.12A5.3 5.3 0 0 1 20.07 7.7A38.96 38.96 0 0 1 13.22 16.33A36.6 36.6 0 0 1 8.62 20.32C7.62 21.04 6.3 22 5 22Z",
+  food: "M11,9H9V2H7V9H5V2H3V9C3,11.12 4.66,12.84 6.75,12.97V22H9.25V12.97C11.34,12.84 13,11.12 13,9V2H11V9M16,6V14H18.5V22H21V2C18.24,2 16,4.24 16,6Z"
+};
+const si = n => `<span class="si"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SECT[n] || ICON[n]}"/></svg></span>`;
 const ico = n => `<svg class="i" viewBox="0 0 24 24"><path d="${ICON[n]}"/></svg>`;
 const itemsText = e => (e.items || []).map(i => `${i.qty}× ${esc(i.name || i.article)}`).join(", ");
 const chip = s => `<span class="chip ${s}">${statusLabel(s)}</span>`;
@@ -1592,6 +1614,7 @@ function setTab(t) {
 
 
 // ----- TAB: EINTRAGEN -----
+const rollImg = n => { const k = /roggen/i.test(n) ? "roggen" : /k(ö|oe)rner/i.test(n) ? "koerner" : /normal/i.test(n) ? "normal" : ""; return k ? `broetchen-${k}.png?v=1` : ""; };
 function renderEintragen() {
   const [y, m, d] = dayStr().split("-");
   const mine = (todayFile.entries || []).filter(e => e.user === session.github && (e.status === "open" || e.status === "pushed"));
@@ -1607,8 +1630,8 @@ function renderEintragen() {
       return h;
     }
     if (key.startsWith("r:")) {
-      const img = /roggen/i.test(title) ? "roggen" : /k(ö|oe)rner/i.test(title) ? "koerner" : /normal/i.test(title) ? "normal" : "";
-      return img ? h.replace("<b>", `<img class="mug roll" src="broetchen-${img}.png?v=1" alt=""><b>`) : h;
+      const img = rollImg(title);
+      return img ? h.replace("<b>", `<img class="mug roll" src="${img}" alt=""><b>`) : h;
     }
     if (!key.startsWith("m:")) return h;
     if (/kaffee/i.test(title)) return h.replace("<b>", '<img class="mug" src="tasse.png?v=5" alt="">' + "<b>");
@@ -1697,13 +1720,13 @@ function renderBroetchen() {
     <h2>Übersicht heute</h2>
     ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}${oldEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
     <div class="ov3">
-      <div class="box"><div class="rr">${names.map(n => `<div><span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
-      <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
-      <div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>
+      <div class="box"><div class="rr">${names.map(n => `<div><span>${rollImg(n) ? `<img class="ri" src="${rollImg(n)}" alt="">` : ""}${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
+      <div class="box"><div class="n"><img class="pl" src="mittag.png?v=1" alt="">${mittag}<small>Mittagessen</small></div></div>
+      <div class="box"><div class="n"><img class="pl" src="abend.png?v=2" alt="">${abend}<small>Abendessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
       <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
+      ${people.map(p => `<tr${p._k === session.github ? ' class="me"' : ""}><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
@@ -1816,18 +1839,18 @@ function renderKonto() {
   const bal = session.user.balance;
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span></div>
+    <div class="kpi big hero" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span><small class="more">Verlauf ansehen</small></div>
     ${myPendingInv().map(invoiceCard).join("")}
     ${myPushed().map(pendingDayCard).join("")}
-    <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
+    <div class="card" style="margin-top:26px"><h3>${si("lock")}Meine PIN</h3>
       <button style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
-    <div class="card"><h3>Handynummer (optional)</h3>
+    <div class="card"><h3>${si("phone")}Handynummer (optional)</h3>
       <div class="mut" style="margin:-6px 0 8px;text-align:center">Für Erinnerungen per WhatsApp vom Kassierer.</div>
       <input id="my-phone" type="tel" value="${esc(session.user.phone || "")}" placeholder="z.B. 0171 1234567"${session.user.phone ? " readonly" : ""}>
       ${session.user.phone ? `<button class="primary" onclick="removeMyPhone()">Entfernen</button>` : `<button class="primary" onclick="saveMyPhone()">Speichern</button>`}
     </div>
-    <div class="card"><h3>Angemeldet als ${esc(session.name)}</h3>
+    <div class="card"><h3>${si("user")}Angemeldet als ${esc(session.name)}</h3>
       <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
     </div>`;
 }
@@ -1947,8 +1970,8 @@ function drawStatistik() {
       <div class="kpi"><b>${eur(grandTotal / dayCount)}</b><span>Ø pro Schicht</span></div>
       <div class="kpi"><b>${rollTotal}</b><span>Brötchen</span></div>
     </div>
-    <div class="card"><h3>Pro Benutzer</h3>${bars(users, u => u.total, u => eur(u.total))}</div>
-    <div class="card"><h3>Pro Artikel</h3>${bars(arts, a => a.count, a => a.count + "×")}</div>`;
+    <div class="card"><h3>${si("group")}Pro Benutzer</h3>${bars(users, u => u.total, u => eur(u.total))}</div>
+    <div class="card arts"><h3>${si("food")}Pro Artikel</h3>${bars(arts, a => a.count, a => a.count + "×")}</div>`;
 }
 
 // ----- TAB: KASSIERER -----
@@ -2076,7 +2099,8 @@ function liveHtml() {
   return `<div class="kpis three-k" style="margin:0 0 6px">
       <div class="kpi"><b class="pos">${eur(tot("approved"))}</b><span>bezahlt</span></div>
       <div class="kpi"><b class="warn">${eur(tot("pushed", "pending"))}</b><span>wartet</span></div>
-      <div class="kpi"><b>${eur(tot("open"))}</b><span>noch offen</span></div></div>` +
+      <div class="kpi"><b>${eur(tot("open"))}</b><span>noch offen</span></div></div>
+    <div class="pbar" aria-hidden="true">${[["pos", tot("approved")], ["warn", tot("pushed", "pending")], ["rest", tot("open")]].map(([c, v]) => v > 0 ? `<i class="${c}" style="flex:${r2(v)} 1 0"></i>` : "").join("")}</div>` +
     rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud" ${openG.pd ? "open" : ""} ontoggle="openG.pd=this.open"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "") +
     `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date(lastLoad || Date.now()).toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
 }
@@ -2086,7 +2110,7 @@ function waHtml() {
   if (!pushed.length) return "";
   const sent = x => window._sent[x.user + x.key], lab = x => esc(x.e.name || x.user) + (x.date !== today ? " (" + dLabel(x.date) + ")" : "");
   const todo = pushed.filter(x => !sent(x) && hasPhone(userBy(x.user))), nophone = pushed.filter(x => !hasPhone(userBy(x.user)));
-  return `<div class="card" style="margin-top:18px"><h3>Offene Beträge per WhatsApp senden</h3>
+  return `<div class="card" style="margin-top:18px"><h3>${si("wa")}Offene Beträge per WhatsApp senden</h3>
         <button class="primary" style="margin-top:0" onclick="sendGroup()">An Gruppe / Chat senden (eine Nachricht für alle)</button>
         <div class="mut" style="margin:6px 0 12px">WhatsApp öffnet sich, dort wählst du die Gruppe. In der Nachricht stehen alle Namen mit Beträgen. <u onclick="copyGroup()" style="cursor:pointer">Text kopieren</u></div>
         <div class="mut" style="margin-bottom:6px">Oder einzeln:</div>
@@ -2128,7 +2152,7 @@ function cashKpi() {
   return `<div class="kpi" style="background:none;padding:8px"><b>${eur(c.soll)}</b><span>müssten in der Kasse sein</span></div>
     <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Abzüge", c.out)}${row("Entnahmen / Einlagen", c.move)}`;
 }
-const cashHtml = () => `<details class="card ud"><summary><span class="un">Barkasse</span></summary><div id="cash-kpi">${cashKpi()}</div>
+const cashHtml = () => `<details class="card ud"><summary>${si("register")}<span class="un">Barkasse</span></summary><div id="cash-kpi">${cashKpi()}</div>
       <label for="ca-amt">Gezählter Bestand in €</label>
       <div class="eig"><input id="ca-amt" type="text" inputmode="numeric" placeholder="0,00" oninput="fmtMoney(this)"><button class="primary" onclick="saveCount()">Zählung speichern</button></div>
       <label for="cm-txt">Entnahme oder Einlage (z.B. Einkauf aus der Barkasse)</label>
@@ -2161,10 +2185,10 @@ async function saveMove(sign) {
 // ----- GÄSTE beim Kassierer: offene Beträge bar kassieren, Gast-QR-Code -----
 const dm = iso => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function guestCard() {
-  if (!guestRepoOk) return `<div class="card"><h3>Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
+  if (!guestRepoOk) return `<div class="card"><h3>${si("guests")}Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
   const list = guests.filter(g => gActive(g) && !isExt(g)).sort((a, b) => a.name.localeCompare(b.name, "de"));   // nur normale Gäste, nur die Namen
   const rows = list.length ? `<div style="text-align:center;font-weight:700;overflow-wrap:anywhere">${list.map(g => esc(g.name)).join(", ")}</div>` : "";
-  const wrapO = list.length ? `<div class="card"><h3>Gäste</h3>` : `<details class="card ud"><summary><span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
+  const wrapO = list.length ? `<div class="card"><h3>${si("guests")}Gäste</h3>` : `<details class="card ud"><summary>${si("guests")}<span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
@@ -2172,7 +2196,7 @@ function guestCard() {
 function extHtml() {
   const l = guests.filter(isExt).sort((a, b) => gName(a).localeCompare(gName(b), "de"));
   if (!l.length) return "";
-  return `<div class="card"><h3>NFS-Schüler &amp; Dauergäste</h3>${l.map(g => {
+  return `<div class="card"><h3>${si("school")}NFS-Schüler &amp; Dauergäste</h3>${l.map(g => {
     const o = gOpenOrders(g), at = o.map(x => x.payCallAt || "").sort().pop(), days = [...new Set(o.filter(x => !x.pos).map(x => x.date))].sort(), pos = o.filter(x => x.pos), tot = gOpenSum(g);
     const info = [!days.length ? "" : days.length === 1 ? shiftWord(g) + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`, ...pos.map(x => esc(x.items[0].name) + " " + eur(sum(x))), at ? "angefordert " + dm(at) : ""].filter(Boolean).join(" · ") || "nichts offen";
     return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${info}</small></span><b class="${tot < 0 ? "pos" : ""}">${eur(tot)}</b></div>
@@ -2294,9 +2318,9 @@ async function renderKasse() {
     <h2>Kasse</h2>
     <div id="ob-box"></div>
     <div id="dec-box"></div>
-    <div class="card"><h3>Wer hat bezahlt?</h3><div id="live-box"></div></div>
+    <div class="card"><h3>${si("paid")}Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
-    <div class="card"><div class="row" style="padding:0"><span class="l" style="flex:1;min-width:0;text-align:left"><b style="font-size:14px;white-space:nowrap">Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    <div class="card"><div class="row" style="padding:0">${si("bread")}<span class="l" style="flex:1;min-width:0;text-align:left"><b>Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <div id="ext-box"></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
@@ -2304,7 +2328,7 @@ async function renderKasse() {
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
       ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
-    <div class="card"><h3>Guthaben</h3>
+    <div class="card"><h3>${si("wallet")}Guthaben</h3>
       <div class="kpis two" style="margin:0 0 8px">
         <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
         <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
@@ -2324,7 +2348,7 @@ async function renderKasse() {
     </details>
     </div>
     ${cashHtml()}
-    <details class="card ud" id="inv-det"><summary><span class="un">Rechnung</span></summary>
+    <details class="card ud" id="inv-det"><summary>${si("bill")}<span class="un">Rechnung</span></summary>
       <div class="mut" id="inv-corr" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
       <label for="inv-user">Benutzer</label>
       <input type="hidden" id="inv-user" value=""><button type="button" class="pickbtn" id="inv-user-b" onclick="pickUser('inv-user')">– wählen –</button>
@@ -2336,7 +2360,7 @@ async function renderKasse() {
       <div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Rechnungen</b></div>
       ${invoices.filter((i, k) => k < 5 || i.status === "pending").map(i => { const u = byId(i.user); const st = { pending: ["pushed", "wartet"], approved: ["approved", "✔"], declined: ["declined", "✕"], withdrawn: ["", "zurück"] }[i.status] || ["", i.status]; return `<div class="row one"><b class="n">${esc(i.name)}</b><small class="t">${esc(i.text)} · ${new Date(i.createdAt).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</small><b>${eur(i.amount)}</b><span class="chip ${st[0]}">${st[1]}</span>${i.status === "pending" ? (hasPhone(u) ? `<a class="wa" href="${waLink(u, `Hallo ${i.name}, du hast eine Rechnung "${i.text}" über ${eur(i.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>WA</a>` : `<small title="keine Handynummer">kein Tel.</small>`) + `<button class="sm bad xbtn" style="margin:0" title="Rechnung zurückziehen" onclick="withdrawInvoice(${i.id})">${mdi(MDI.close, 16)}</button>` : ""}</div>`; }).join("") || `<div class="mut" style="text-align:center">Keine Rechnungen</div>`}
         </details>
-    <details class="card ud"><summary><span class="un">Gutschrift</span></summary>
+    <details class="card ud"><summary>${si("credit")}<span class="un">Gutschrift</span></summary>
       <div class="mut" style="margin:6px 0 4px">Wenn ein Benutzer für alle eingekauft und Geld vorgelegt hat: Betrag laut Beleg auf sein Konto gutschreiben.</div>
       <label for="cr-user">Benutzer</label>
       <input type="hidden" id="cr-user" value=""><button type="button" class="pickbtn" id="cr-user-b" onclick="pickUser('cr-user')">– wählen –</button>
@@ -2347,7 +2371,7 @@ async function renderKasse() {
       <button id="cr-btn" class="primary" onclick="creditUser()">Gutschreiben</button>
       <div id="cr-list"></div>
     </details>
-    <details class="card ud"><summary><span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
+    <details class="card ud"><summary>${si("tag")}<span class="un">Artikel &amp; Preise</span></summary><div id="cfg-box"></div></details>`;
   for (const k in boxHtml) delete boxHtml[k];
   updateKasse();
   cfgInit(); cfgRefresh();
@@ -2584,7 +2608,7 @@ async function renderAdmin() {
 
   main.innerHTML = `
     <h2>Admin</h2>
-    <details class="card ud"><summary><span class="un">Benutzer</span></summary>
+    <details class="card ud"><summary>${si("group")}<span class="un">Benutzer</span></summary>
     ${users.map((u, i) => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ur">${ROLE_LABEL[u.role] || ""}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
       <div class="two">
@@ -2607,13 +2631,13 @@ async function renderAdmin() {
       <button class="primary" onclick="addUser()">Anlegen</button>
     </details>
     </details>
-    <details class="card ud"><summary><span class="un">NFS-Schüler &amp; Dauergäste</span></summary>
+    <details class="card ud"><summary>${si("school")}<span class="un">NFS-Schüler &amp; Dauergäste</span></summary>
       ${extUsers().map(u => `<details class="ud sub-ud"><summary><span class="un">${esc(u.name)}</span><span class="ub">${eur(u.open)} offen</span></summary>
         <button onclick="extPinReset('${esc(u.github)}')">PIN zurücksetzen</button>
         <button class="bad" onclick="extDelete('${esc(u.github)}')">Konto löschen</button></details>`).join("") || `<div class="mut">Noch keine. Sie legen ihr Konto selbst über den Gast-QR-Code an.</div>`}
     </details>
     <details class="card ud">
-      <summary><span class="un">Gastzugang Token</span></summary>
+      <summary>${si("key")}<span class="un">Gastzugang Token</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten bis zum Schichtende (Folgetag 08:00), gerechnet ab Anmeldung.</div>
       <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
       <input id="gt-tok" type="password" placeholder="github_pat_…" autocomplete="off">
@@ -2621,13 +2645,13 @@ async function renderAdmin() {
       ${window._gtok ? `<button class="bad" onclick="removeGuestTok()">Token entfernen</button>` : ""}
     </details>
     <details class="card ud">
-      <summary><span class="un">Zugang für Dienstgruppe</span></summary>
+      <summary>${si("qr")}<span class="un">Zugang für Dienstgruppe</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
       <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
       <div id="qr-box" style="text-align:center"></div>
     </details>
     <details class="card ud">
-      <summary><span class="un">Backup</span></summary>
+      <summary>${si("db")}<span class="un">Backup</span></summary>
       <div class="mut" style="margin:-6px 0 8px">${backupProblem() ? `<b class="neg">⚠ ${esc(backupProblem())}</b>` : bkState && bkState.lastOk ? `Letztes automatisches Backup: <b style="color:#fff">${dm(bkState.lastOk)}</b>${bkState.count ? ` · ${bkState.count} vorhanden` : ""} ✔` : "Noch keine Rückmeldung vom automatischen Backup."}<br>Läuft am Tag nach jedem Dienst gegen 12 Uhr.</div>
       <button class="primary" onclick="makeBackup()">Backup herunterladen</button>
       <button onclick="document.querySelector('#bk-file').click()">Backup einspielen …</button>
@@ -2635,7 +2659,7 @@ async function renderAdmin() {
       <div class="mut" style="margin-top:8px">Die Datei enthält Namen, Guthaben und Handynummern. Bitte nicht weitergeben.</div>
     </details>
     <details class="card ud">
-      <summary><span class="un">Zurücksetzen</span></summary>
+      <summary>${si("reset")}<span class="un">Zurücksetzen</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Löscht endgültig. Wähle, was zurückgesetzt werden soll.</div>
       <label class="chk"><input type="checkbox" id="rs-days" checked> Alle Buchungen &amp; Tagesabschlüsse</label>
       <label class="chk"><input type="checkbox" id="rs-inv" checked> Alle Rechnungen</label>

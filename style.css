@@ -444,7 +444,7 @@ input[readonly]{box-shadow:none}
 .card .kpi{background:none;padding:8px 4px}
 .card .kpi+.kpi{border-left:1px solid var(--line);border-radius:0}
 .daybar{border-radius:16px;margin:0 0 14px}
-.warnbox{box-shadow:none;background:rgba(255,184,53,.13)}
+.warnbox{box-shadow:inset 0 0 0 1.5px rgba(255,184,53,.6)}
 .chip.open,.chip.pushed{background:rgba(255,184,53,.15)}
 .chip.approved{background:rgba(98,220,146,.15)}
 .chip.declined{background:rgba(255,96,88,.17)}
@@ -506,7 +506,7 @@ nav{z-index:6;background:#111930;border-top-color:rgba(158,178,235,.14)}
 nav button{border-top:0;padding:7px 0 8px}
 nav svg.i{box-sizing:content-box;padding:4px 11px;margin-bottom:2px;border-radius:14px}
 nav button.on{color:#fff}
-nav button.on svg.i{color:var(--flame);background:rgba(255,184,53,.16)}
+nav button.on svg.i{color:var(--flame);background:#2f3f72}
 nav .nb{background:#e0352e}
 
 /* Schmale Handys */
@@ -522,3 +522,59 @@ nav button{font-size:9.5px}
 .login input,.login select{background-color:var(--card)}
 .login img.logo{height:150px;margin-bottom:18px}
 @media(prefers-reduced-motion:reduce){main.in-r,main.in-l{animation:none}}
+
+/* ----- Zweiter Durchgang 26.12.25-2 ----- */
+.top{padding:16px 20px 6px}
+
+/* Abschnitte: Symbol links, Titel mittig, Pfeil rechts */
+.si{flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;background:#26345f;color:#b4c3f0}
+.si svg{width:20px;height:20px;fill:currentColor;display:block}
+.row>.si+.l b{font-size:14px;white-space:normal}
+h3:has(>.si){position:relative;min-height:36px;padding:0 42px;display:flex;align-items:center;justify-content:center}
+h3>.si{position:absolute;left:0;top:50%;transform:translateY(-50%)}
+summary:has(>.si){position:relative;min-height:36px;padding:0 42px}
+summary>.si{position:absolute;left:0;top:0}
+summary:has(>.si)::after{position:absolute;right:8px;top:14px;margin:0}
+details.card.ud:has(>summary>.si){padding:11px 14px}
+details.card.ud[open]:has(>summary>.si){padding-bottom:16px}
+main>details.card.ud:has(>summary>.si)+details.card.ud{margin-top:-6px}
+details.card.ud[open]>summary>.si{background:#2f3f72;color:var(--flame)}
+
+/* Kasse: Anteil bezahlt, wartet, noch offen */
+.pbar{display:flex;gap:2px;height:10px;margin:4px 0 10px}
+.pbar i{min-width:4px;background:#8398dc}
+.pbar i.pos{background:var(--green)}.pbar i.warn{background:var(--amber)}
+.pbar i:first-child{border-radius:5px 0 0 5px}.pbar i:last-child{border-radius:0 5px 5px 0}.pbar i:only-child{border-radius:5px}
+
+.three-k .kpi span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:6px;background:#8398dc}
+.three-k .kpi:nth-child(1) span::before{background:var(--green)}.three-k .kpi:nth-child(2) span::before{background:var(--amber)}
+
+/* Listen: gleichmäßiger Abschluss */
+.card>.row:last-child,.card>.hrow:last-child{padding-bottom:2px}
+.hbk>summary::after,.hbk[open]>summary::after{content:"";width:9px;height:6px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.5l5.5 5.5 5.5-5.5' fill='none' stroke='%239ba7c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;transition:transform .15s}
+.hbk[open]>summary::after{transform:rotate(180deg)}
+
+/* Übersicht: Bilder bei den Zahlen, eigene Zeile hervorgehoben */
+.ov3 .ri{height:15px;width:22px;object-fit:contain;vertical-align:-3px;margin-right:6px}
+.ov3 .n img.pl{display:block;width:46px;height:auto;margin:0 auto 7px}
+.ov3 .n small{margin-top:4px}
+.ov3 .box{min-height:126px}
+.ov-t tr.me td{background:#26345f}
+.ov-t tr.me td.nm{font-weight:600}
+@media(max-width:390px){.ov3 .ri{display:none}.row>.si+.l b{font-size:12.5px}}
+
+/* Konto: Guthaben als große Karte */
+.kpi.hero{background:#22305c;border-radius:20px;padding:24px 12px 20px}
+.kpi.hero b{font-size:42px;line-height:1.1}
+.kpi.hero span{display:block;font-size:14px;color:#c3cdea}
+.kpi.hero .more{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:6px 14px;border-radius:12px;background:rgba(10,16,32,.35);color:#c3cdea;font-size:13px;font-weight:600}
+.kpi.hero .more::after{content:"";width:6px;height:6px;border:solid #c3cdea;border-width:2px 2px 0 0;transform:rotate(45deg)}
+
+/* Statistik: Beträge und Artikelnamen in einer Zeile */
+main>.kpis .kpi b{font-size:20px;white-space:nowrap}
+@media(max-width:390px){main>.kpis .kpi b{font-size:16.5px}}
+.hb div,.hb u{border-radius:4px}
+.arts .hb{grid-template-columns:118px 1fr 40px}
+
+/* Admin: Benutzerliste mit Linien statt Kästen, wie beim Aufladen */
+details.ud.sub-ud:has(>summary .ur){background:transparent;border-radius:0;border-bottom:1px solid var(--line);margin:0;padding:12px 4px}
