@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-5";
+const VERSION = "26.12.25-6";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1760,7 +1760,7 @@ function barcode(digits) {
 }
 // o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
 function bon(o) {
-  const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + String(Math.round(Math.abs(o.total) * 100)).padStart(5, "0") : "";
+  const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + "11269" : "";   // Zeitpunkt + immer 11269
   return `<div class="bon">
     ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">Essensliste FRW 10/1<br>FRW 10, Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</div>`}
     <h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}
