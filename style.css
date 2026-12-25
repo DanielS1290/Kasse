@@ -431,10 +431,10 @@ input[readonly]{box-shadow:none}
 .brand img{height:42px}
 .who span.pos,.who span.warn,.who span.neg{display:inline-block;padding:7px 12px;border-radius:12px;background:var(--card)}
 
-/* Testbetrieb: rot-weiße Warnschraffur wie am Fahrzeugheck */
-.testbanner{display:flex;align-items:center;gap:12px;color:#ffa7a2;font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:none;margin:0 0 10px}
-.testbanner::before,.testbanner::after{content:"";flex:1;height:8px;border-radius:2px;background:repeating-linear-gradient(-45deg,#d92d27 0 8px,#eef1fa 8px 16px)}
-.testbanner::after{background:repeating-linear-gradient(45deg,#d92d27 0 8px,#eef1fa 8px 16px)}
+/* Testbetrieb: Flatterband von beiden Bildschirmrändern bis zum Wort */
+.testbanner{display:flex;align-items:center;gap:9px;color:#fff;font-size:14px;font-weight:700;letter-spacing:.02em;text-transform:none;margin:-4px -20px 8px}
+.testbanner::before,.testbanner::after{content:"";flex:1;height:34px;background:url(flatterband.svg?v=1) right center/auto 100% no-repeat}
+.testbanner::after{transform:scaleX(-1)}
 
 /* Karten */
 .card{border-radius:20px;padding:16px}
@@ -557,19 +557,21 @@ details.card.ud[open]>summary>.si{background:var(--accent);color:#fff}
 
 /* Kasse: Anteil bezahlt, wartet, noch offen */
 .pbar{display:flex;gap:2px;height:10px;margin:4px 0 10px}
-.pbar i{min-width:4px;background:#8398dc}
+.pbar i{min-width:4px;background:#fff}
 .pbar i.pos{background:var(--green)}.pbar i.warn{background:var(--amber)}
 .pbar i:first-child{border-radius:5px 0 0 5px}.pbar i:last-child{border-radius:0 5px 5px 0}.pbar i:only-child{border-radius:5px}
 
-.three-k .kpi span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:6px;background:#8398dc}
-.three-k .kpi:nth-child(1) span::before{background:var(--green)}.three-k .kpi:nth-child(2) span::before{background:var(--amber)}
+/* Historie: alle Statusblasen gleich groß, egal ob Haken, Betrag oder Text darin steht */
+.hrow .hr .chip{display:inline-flex;align-items:center;justify-content:center;height:22px;padding-top:0;padding-bottom:0;line-height:1;overflow:hidden}
+.hrow.own .hr .chip{min-width:84px;padding:0 6px}
 
 /* Listen: gleichmäßiger Abschluss */
 .card>.row:last-child,.card>.hrow:last-child{padding-bottom:2px}
 .hbk>summary::after,.hbk[open]>summary::after{content:"";width:9px;height:6px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.5l5.5 5.5 5.5-5.5' fill='none' stroke='%239ba7c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;transition:transform .15s}
 .hbk[open]>summary::after{transform:rotate(180deg)}
 
-/* Übersicht: eigene Zeile hervorgehoben */
+/* Übersicht: Anzahl der Brötchen genau untereinander, eigene Zeile hervorgehoben */
+.ov3 .rr b{text-align:center;font-variant-numeric:tabular-nums}
 .ov-t tr.me td{background:#26345f}
 .ov-t tr.me td.nm{font-weight:600}
 @media(max-width:390px){.row>.si+.l b{font-size:12.5px}.b-btns button{font-size:14px}}

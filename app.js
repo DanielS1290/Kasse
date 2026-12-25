@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-6";
+const VERSION = "26.12.25-7";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1200,7 +1200,7 @@ async function deleteUser(i) {
     const id = target.github, u = userBy(id), bal = r2((u && u.balance) || 0);
     const open = r2(listBy(e => e.user === id && unresolved(e)).reduce((a, x) => a + sum(x.e), 0) + allInv.filter(v => v.user === id && (v.status === "pending" || (v.status === "declined" && !v.resolved))).reduce((a, v) => a + v.amount, 0));
     if (open > 0) throw bizErr(target.name + " hat noch " + eur(open) + " offen. Bitte erst im Tab Kasse klären, dann löschen.");
-    if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Aufladen / Abziehen → Abziehen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
+    if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Guthaben → Abziehen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
     await updateJson("users.json", users => users.filter(x => x.github !== id), "Benutzer gelöscht: " + target.name + " (Guthaben " + eur(bal) + ")");
     allUsers = allUsers.filter(x => x.github !== id);
   });
@@ -1657,7 +1657,7 @@ function renderEintragen() {
     return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
-    <div class="testbanner">Testbetrieb</div>
+    <div class="testbanner"><span>Testbetrieb</span></div>
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
@@ -1866,7 +1866,7 @@ function renderKonto() {
   const bal = session.user.balance;
   document.querySelector("#main").innerHTML = `
     <h2>Mein Konto</h2>
-    <div class="kpi big hero" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span><small class="more">Verlauf ansehen</small></div>
+    <div class="kpi big hero" style="cursor:pointer" onclick="showTopupHistory()"><b class="${balClass(bal)}">${eur(bal)}</b><span>Guthaben</span><small class="more">Aufladeverlauf</small></div>
     ${myPendingInv().map(invoiceCard).join("")}
     ${myPushed().map(pendingDayCard).join("")}
     <div class="card" style="margin-top:26px"><h3>${si("lock")}Meine PIN</h3>
@@ -2124,9 +2124,9 @@ function liveHtml() {
   const rw = r => `<div class="row live"><span class="l"><b>${r.guest && r.name.startsWith("Gast_") ? "Gast<br>" + esc(r.name.replace(/^Gast_/, "")) : esc(r.name)}</b>${r.text ? `<small>${esc(r.text)}</small>` : ""}${r.wa || ""}</span><span class="st">${r.btn ? r.btn : r.status === "pushed" || r.status === "pending" ? `<span class="chip pushed">wartet</span>` : chip(r.status)}${r.res ? `<small class="mut" style="display:block">${resLabel(r.res)}</small>` : ""}</span><b class="am">${eur(r.amount)}</b></div>`;
   const pd = rows.filter(r => r.status === "approved");
   return `<div class="kpis three-k" style="margin:0 0 6px">
-      <div class="kpi"><b class="pos">${eur(tot("approved"))}</b><span>bezahlt</span></div>
-      <div class="kpi"><b class="warn">${eur(tot("pushed", "pending"))}</b><span>wartet</span></div>
-      <div class="kpi"><b>${eur(tot("open"))}</b><span>noch offen</span></div></div>
+      <div class="kpi" title="bezahlt" aria-label="bezahlt"><b class="pos">${eur(tot("approved"))}</b></div>
+      <div class="kpi" title="wartet" aria-label="wartet"><b class="warn">${eur(tot("pushed", "pending"))}</b></div>
+      <div class="kpi" title="noch offen" aria-label="noch offen"><b>${eur(tot("open"))}</b></div></div>
     <div class="pbar" aria-hidden="true">${[["pos", tot("approved")], ["warn", tot("pushed", "pending")], ["rest", tot("open")]].map(([c, v]) => v > 0 ? `<i class="${c}" style="flex:${r2(v)} 1 0"></i>` : "").join("")}</div>` +
     rows.filter(r => r.status !== "approved").map(rw).join("") + (pd.length ? `<details class="ud sub-ud" ${openG.pd ? "open" : ""} ontoggle="openG.pd=this.open"><summary><span class="un">Bezahlt (${pd.length})</span></summary>${pd.map(rw).join("")}</details>` : "") +
     `<div class="mut" style="margin-top:8px;font-size:12px;text-align:center">Stand ${new Date(lastLoad || Date.now()).toLocaleTimeString("de-DE")} · aktualisiert sich automatisch</div>`;
@@ -2355,15 +2355,11 @@ async function renderKasse() {
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
       ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
-    <div class="card"><h3>${si("wallet")}Guthaben</h3>
+    <details class="card ud" id="gh-det" ${openG.gh ? "open" : ""} ontoggle="openG.gh=this.open"><summary>${si("wallet")}<span class="un">Guthaben</span></summary>
       <div class="kpis two" style="margin:0 0 8px">
         <div class="kpi"><b>${eur(users.reduce((a, u) => a + (u.balance || 0), 0))}</b><span>Summe</span></div>
         <div class="kpi"><b class="${users.some(u => (u.balance || 0) < lowLimit()) ? "warn" : "pos"}">${users.filter(u => (u.balance || 0) < lowLimit()).length}</b><span>unter ${lowLimit()} €</span></div>
       </div>
-      <details class="ud sub-ud"><summary><span class="un">Übersicht</span></summary>
-      ${users.map(u => `<div class="row bal"><span>${esc(u.name)}</span><b class="${balClass(u.balance)}">${eur(u.balance)}</b></div>`).join("")}
-      </details>
-    <details class="ud sub-ud"><summary><span class="un">Aufladen / Abziehen</span></summary>
     <div class="mut" style="margin:0 0 10px">Mitarbeiter aufklappen, Betrag antippen oder eintippen, dann „Aufladen“. „Abziehen“, wenn Guthaben bar ausgezahlt oder zu viel aufgeladen wurde.</div>
     ${users.map(u => `<details class="ud sub-ud">
       <summary><span class="un">${esc(u.name)}</span><span class="ub ${balClass(u.balance)}">${eur(u.balance)}</span></summary>
@@ -2373,7 +2369,6 @@ async function renderKasse() {
     </details>`).join("")}
     <div id="tu-list"></div>
     </details>
-    </div>
     ${cashHtml()}
     <details class="card ud" id="inv-det"><summary>${si("bill")}<span class="un">Rechnung</span></summary>
       <div class="mut" id="inv-corr" style="margin:-6px 0 4px">Der Benutzer muss die Rechnung in seinem Konto bestätigen.</div>
