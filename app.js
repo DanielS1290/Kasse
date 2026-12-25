@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-3";
+const VERSION = "26.12.25-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -423,8 +423,11 @@ function showPayCall() {
   let seen = payCallSeen;
   try { seen = localStorage.getItem("kasse_paycall") || seen; } catch (e) {}
   if (seen === key) return;
-  showNotice("Bitte bezahlen", `Suchen Sie den Kassierer zum Bezahlen auf.<br><br>Offener Betrag: <b>${eur(gOpenSum(session.user))}</b>`, `ackPayCall('${esc(key)}');`);
-  document.querySelector("#notice").classList.add("paycall");
+  showNotice("", "");
+  const n = document.querySelector("#notice"), items = [];
+  for (const i of gOpenOrders(session.user).flatMap(o => o.items || [])) { const x = items.find(v => v.article === i.article && v.price === i.price); if (x) x.qty += i.qty; else items.push({ ...i }); }
+  n.classList.add("paycall");
+  n.querySelector(".card").outerHTML = bon({ title: "BITTE BEZAHLEN", sub: "Gast " + esc(session.name), body: bItems(items), total: gOpenSum(session.user), at, foot: "Suchen Sie den Kassierer<br>zum Bezahlen auf." }) + `<button class="primary" onclick="ackPayCall('${esc(key)}');closePayCall()">OK</button>`;
 }
 
 // ----- NFS-Schüler / Dauergast: Betrag sammelt sich an, bis der Kassierer ihn anfordert oder bar kassiert -----
@@ -432,13 +435,11 @@ const extCalled = g => gOpenOrders(g).some(o => o.payCallAt);
 const extDue = () => extCalled(session.user) && gOpenSum(session.user) > 0 ? gOpenOrders(session.user) : [];   // angefordert wird immer alles Offene
 const extOrderRow = o => o.pos ? `<div class="row"><span class="l">${itemsText(o).replace(/^1× /, "")}<small>vom ${dLabel(isoDay(new Date(o.createdAt)))}</small></span><b class="${sum(o) < 0 ? "pos" : ""}">${eur(sum(o))}</b></div>` : `<div class="row"><span class="l">${shiftWord(session.user)}${dLabel(o.date)}<small>${itemsText(o)}</small></span><b>${eur(sum(o))}</b></div>`;
 const extDueSum = () => r2(extDue().reduce((a, o) => a + sum(o), 0));
-function extPayCard() {
+const extBonRow = o => o.pos ? bRow(itemsText(o).replace(/^1× /, ""), num(sum(o))) + `<div class="b-qty">vom ${dLabel(isoDay(new Date(o.createdAt)))}</div>` : bRow(shiftWord(session.user) + dLabel(o.date), num(sum(o))) + `<div class="b-qty">${itemsText(o).replace(/×/g, " x")}</div>`;
+function extPayCard(short) {
   const due = extDue();
   if (!due.length) return "";
-  return `<div class="card bon xpay" style="text-align:left"><h3 style="margin-top:0">Bitte bezahlen</h3>
-    <div style="max-height:40vh;overflow:auto">${due.map(extOrderRow).join("")}</div>
-    <div class="row sum"><b>Summe</b><b>${eur(extDueSum())}</b></div>
-    <div class="mut" style="text-align:center">Bitte beim Kassierer bezahlen.</div></div>`;
+  return bon({ title: "BITTE BEZAHLEN", body: bRow("", "EUR") + due.map(extBonRow).join(""), total: extDueSum(), at: due.map(o => o.payCallAt).sort().pop(), short, foot: "Bitte beim Kassierer bezahlen." });
 }
 function showExtPay() {
   const key = session.github + ":" + extDue().map(o => o.payCallAt).sort().pop();
@@ -1659,7 +1660,7 @@ function renderEintragen() {
     <div class="testbanner">Testbetrieb</div>
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
-    ${extMe() ? extPayCard() : session.role === "guest" ? "" : oldNotice() + lowNotice()}
+    ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
@@ -1720,9 +1721,9 @@ function renderBroetchen() {
     <h2>Übersicht heute</h2>
     ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}${oldEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
     <div class="ov3">
-      <div class="box"><div class="rr">${names.map(n => `<div><span>${rollImg(n) ? `<img class="ri" src="${rollImg(n)}" alt="">` : ""}${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
-      <div class="box"><div class="n"><img class="pl" src="mittag.png?v=1" alt="">${mittag}<small>Mittagessen</small></div></div>
-      <div class="box"><div class="n"><img class="pl" src="abend.png?v=2" alt="">${abend}<small>Abendessen</small></div></div>
+      <div class="box"><div class="rr">${names.map(n => `<div><span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
+      <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
+      <div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>
     </div>
     <div class="card"><table class="tbl ov-t">
       <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
@@ -1743,24 +1744,50 @@ async function shareList() {
   } catch (e) { if (e.name !== "AbortError") alert("Teilen nicht möglich: " + e.message); }
 }
 
+// ----- KASSENBON: so sehen alle Zahlungen aus, die man bestätigen oder leisten muss -----
+const num = n => eur(n).replace(" €", "");
+const bRow = (l, r, c = "") => `<div class="b-row ${c}"><span>${l}</span><b>${r}</b></div>`;
+const bItems = items => bRow("", "EUR") + items.map(i => bRow(esc(i.name || i.article), num(i.price * i.qty)) + (i.qty > 1 ? `<div class="b-qty">${i.qty} x<span>${num(i.price)}</span></div>` : "")).join("");
+// Strichcode "Interleaved 2 of 5" aus der Bon-Nummer (gerade Zahl an Ziffern)
+function barcode(digits) {
+  const P = ["nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn"];
+  let x = 0, d = "";
+  const add = (w, bar) => { if (bar) d += `M${x} 0h${w}v1h-${w}z`; x += w; }, w = c => c === "w" ? 2.5 : 1;
+  [1, 0, 1, 0].forEach(b => add(1, b));
+  for (let i = 0; i < digits.length; i += 2) for (let k = 0; k < 5; k++) { add(w(P[digits[i]][k]), 1); add(w(P[digits[i + 1]][k]), 0); }
+  add(2.5, 1); add(1, 0); add(1, 1);
+  return `<svg class="b-code" viewBox="0 0 ${x} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+// o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
+function bon(o) {
+  const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + String(Math.round(Math.abs(o.total) * 100)).padStart(5, "0") : "";
+  return `<div class="bon">
+    ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">Essensliste FRW 10/1<br>Feuerwache 10, Frankfurt am Main</div>`}
+    <h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}
+    ${o.body}
+    ${bRow(o.total < 0 ? "Gutschrift" : "zu zahlen", num(Math.abs(o.total)), "b-sum")}
+    ${o.after || ""}
+    ${o.short || !nr ? "" : `<div class="b-line"></div><div class="b-mid">${nr}</div>${nr.length % 2 ? "" : barcode(nr)}`}
+    ${nr && !o.short ? `<div class="b-row"><span>${new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</span><span>${hhmm(o.at)} Uhr</span></div>` : ""}
+    ${o.by ? `<div>Es bediente dich: ${esc(o.by)}</div>` : ""}
+    <div class="b-star" aria-hidden="true">${"*".repeat(60)}</div>
+    <div class="b-mid">${o.foot || "VIELEN DANK UND BIS BALD!<br>Einer für alle, alle für einen"}</div>
+  </div>`;
+}
+const bBal = amount => bRow("Guthaben jetzt", num(session.user.balance)) + bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
+
 // ----- TAB: KONTO -----
-const payBtns = (key, yes) => `
-      <button class="ok" onclick="respond('${esc(key)}', true)">✔ ${yes} &amp; bezahlen</button>
-      <button class="bad" onclick="respond('${esc(key)}', false)">✘ Ablehnen</button>`;
-const pendingDayCard = ({ e, date, key }) => `
-    <div class="card pending bon">
-      <h3>Tagesabschluss 24er ${dLabel(date)}</h3>
-      <div class="mut" style="margin:-6px 0 8px">von ${esc(e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy)}</div>
-      ${e.fixed ? `<div class="mut" style="margin:-4px 0 8px;color:var(--amber)">Vom Kassierer angepasst, vorher ${eur(e.fixed.was)}</div>` : ""}
-      ${itemRows(e)}
-      <div class="row sum"><b>Summe</b><b>${eur(sum(e))}</b></div>${payBtns(key, "Zustimmen")}
-    </div>`;
-const invoiceCard = i => `
-    <div class="card pending bon">
-      <h3>${i.ref ? "Korrigierte Rechnung" : "Rechnung bestätigen"}</h3>
-      <div class="mut" style="margin:-6px 0 8px">von ${esc(i.createdBy)}</div>
-      <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>${payBtns("inv:" + i.id, "Bestätigen")}
-    </div>`;
+const payBtns = (key, yes) => `<div class="b-btns">
+      <button class="bad" onclick="respond('${esc(key)}', false)">✘ Ablehnen</button>
+      <button class="ok" onclick="respond('${esc(key)}', true)">✔ ${yes} &amp; bezahlen</button></div>`;
+const pendingDayCard = ({ e, date, key }) => `<div class="b-wrap">${bon({
+  title: "TAGESABSCHLUSS", sub: "24er vom " + dLabel(date) + (e.fixed ? `<br>* Vom Kassierer angepasst *<br>vorher ${num(e.fixed.was)}` : ""),
+  body: bItems(e.items || []), total: sum(e), after: bBal(sum(e)), at: e.pushedAt || e.createdAt, by: e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy
+})}${payBtns(key, "Zustimmen")}</div>`;
+const invoiceCard = i => `<div class="b-wrap">${bon({
+  title: i.ref ? "KORRIGIERTE RECHNUNG" : "RECHNUNG",
+  body: bRow("", "EUR") + bRow(esc(i.text), num(i.amount)), total: i.amount, after: bBal(i.amount), at: i.createdAt, by: i.createdBy
+})}${payBtns("inv:" + i.id, "Bestätigen")}</div>`;
 
 // Pop-up auf der Startseite: offene Zahlungen (Tagesabschluss / Rechnungen)
 function pickUser(id) {
@@ -1816,7 +1843,7 @@ function showPendingPopup() {
   popupKeys = [...mine.map(x => x.key), ...inv.map(i => "inv:" + i.id), ...dec.map(d => d.ref)];
   const div = document.createElement("div");
   div.id = "popup"; div.className = "modal";
-  div.innerHTML = `<div class="sheet">${dec.length ? `<div class="card pending"><h3>Abgelehnt</h3>${dec.map(d => `<div class="row"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div>`).join("")}<button class="primary" onclick="closePopup();setTab('kasse')">Zur Kasse: korrigieren</button></div>` : ""}${mine.length || inv.length ? `<h2 style="margin-top:0">Offene Zahlung</h2>` : ""}${mine.map(pendingDayCard).join("")}${inv.map(invoiceCard).join("")}<button onclick="closePopup()">Später</button></div>`;
+  div.innerHTML = `<div class="sheet">${dec.length ? `<div class="card pending"><h3>Abgelehnt</h3>${dec.map(d => `<div class="row"><span class="l"><b>${esc(d.name)}</b><small>${esc(d.title)} · ${d.text}</small>${d.reason ? `<small style="color:#fff">„${esc(d.reason)}“</small>` : ""}</span><b>${eur(d.amount)}</b></div>`).join("")}<button class="primary" onclick="closePopup();setTab('kasse')">Zur Kasse: korrigieren</button></div>` : ""}${mine.length || inv.length ? `<h2 class="sr">Offene Zahlung</h2>` : ""}${mine.map(pendingDayCard).join("")}${inv.map(invoiceCard).join("")}<button onclick="closePopup()">Später</button></div>`;
   document.body.appendChild(div);
 }
 

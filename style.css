@@ -395,7 +395,6 @@ nav .nb[hidden]{display:none}
 /* Längere Namen (Gast_, NFS-S-, D-Gast-) umbrechen statt abschneiden */
 .card .ov-t td.nm{white-space:normal;overflow-wrap:anywhere}
 #g-ext input{margin-top:12px}
-.xpay .row b{color:#fff}
 #g-kind{margin-top:14px}
 .xr{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:4px}
 .xr .row{border-bottom:0;padding-bottom:8px}
@@ -470,16 +469,31 @@ main>div.card:has(>.grid3) .opt.done{background:none;box-shadow:inset 0 0 0 1px 
 /* Sobald etwas ausgewählt ist, bleibt "Buchen" beim Scrollen sichtbar */
 .bookbar:has(>button.primary:not(:disabled)):not(:has(button+button)){position:sticky;bottom:calc(58px + env(safe-area-inset-bottom,0px));z-index:5;padding:14px 0 10px;background:linear-gradient(transparent,var(--bg) 14px)}
 
-/* Kassenbon: Tagesabschluss und Rechnungen, die man bestätigen muss */
-.card.bon{--mut:#56607f;--line:rgba(20,26,46,.28);--amber:#8a5200;background:#f1f4fc;color:var(--ink);border-radius:8px 8px 0 0;border-top:6px solid var(--flame);box-shadow:none;padding:16px 18px 30px;-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%}
-.bon h3+.mut{text-align:center}
-.bon .row{border-bottom-style:dashed}
-.bon .row:has(+ .row.sum){border-bottom:2px solid var(--ink)}
-.bon .row.sum{font-size:19px;padding:13px 0 6px;border-bottom:0}
-.bon.xpay .row b{color:inherit}
-.bon.xpay .row b.pos{color:#11703d}
-.bon button.ok{background:#11703d;color:#fff}
-.bon button.bad{background:#f7dcda;color:#a3211a}
+/* Kassenbon wie aus dem Thermodrucker (Tagesabschluss, Rechnung, "Bitte bezahlen") */
+@font-face{font-family:'Bon';src:url(bon.woff2) format('woff2');font-display:block}
+.bon{width:min(100%,344px);margin:14px auto;padding:20px 17px 22px;color:#2b1d20;font:16px/1.24 'Bon',ui-monospace,Consolas,monospace;text-align:left;text-shadow:0 0 .7px rgba(43,29,32,.45);
+background:url(bonpapier.png) 0 0/192px,linear-gradient(100deg,rgba(98,110,142,.28),transparent 9% 90%,rgba(98,110,142,.34)),linear-gradient(178deg,#dfe5ee,#d3dae6 38%,#e1e5ed 60%,#d0d8e5);
+clip-path:polygon(0 3px,2px 0,31% 1px,64% 0,98.6% 2px,100% 0,99.6% 40%,100% 99.6%,71% 100%,38% calc(100% - 1px),1.2% 100%,0 calc(100% - 3px),.4% 55%)}
+.bon h3{margin:12px 0 2px;font-size:19px;line-height:1.1;font-weight:400;letter-spacing:.06em;transform:scaleY(1.25)}
+.b-logo{display:block;width:92px;height:auto;margin:0 auto 8px}
+.b-mid{text-align:center;overflow-wrap:anywhere}
+.b-row{display:flex;justify-content:space-between;gap:14px}
+.b-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+.b-row b{font-weight:400;white-space:nowrap}
+.bon h3+.b-row,.bon h3+.b-mid+.b-row{margin-top:8px}
+.b-qty{padding-left:36px;display:flex;gap:44px;overflow-wrap:anywhere}
+.b-sum{align-items:flex-end;font-size:27px;line-height:1.1;margin:12px 0 12px}
+.b-sum b{border-top:1.5px dashed;border-bottom:4px double;padding:9px 0 3px}
+.b-sum>span{padding-bottom:7px}
+.b-line{border-top:1.5px dashed;margin:10px 0 8px}
+.b-code{display:block;width:78%;height:50px;margin:3px auto 9px;fill:currentColor}
+.b-star{overflow:hidden;white-space:nowrap;height:16px;margin:8px 0 2px}
+.b-btns{display:grid;grid-template-columns:1fr 1.9fr;gap:8px;margin:0 0 18px}
+.b-btns button{margin:0;padding:15px 4px;font-size:15px;white-space:nowrap}
+.b-btns button.bad{background:#53303a;color:#ffb9b4}
+/* Knöpfe bleiben nur beim ersten Bon unten stehen, sonst wären die des nächsten ohne ihren Bon sichtbar */
+#popup .b-wrap:not(.b-wrap ~ .b-wrap) .b-btns{position:sticky;bottom:0;padding:8px 0;margin-bottom:10px;background:#060913}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 main>details.card.ud[open]>summary{margin-bottom:14px}
 .row.live a.wa{display:block;width:fit-content;margin-top:5px}
@@ -555,14 +569,10 @@ details.card.ud[open]>summary>.si{background:var(--accent);color:#fff}
 .hbk>summary::after,.hbk[open]>summary::after{content:"";width:9px;height:6px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1.5 1.5l5.5 5.5 5.5-5.5' fill='none' stroke='%239ba7c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;transition:transform .15s}
 .hbk[open]>summary::after{transform:rotate(180deg)}
 
-/* Übersicht: Bilder bei den Zahlen, eigene Zeile hervorgehoben */
-.ov3 .ri{height:15px;width:22px;object-fit:contain;vertical-align:-3px;margin-right:6px}
-.ov3 .n img.pl{display:block;width:46px;height:auto;margin:0 auto 7px}
-.ov3 .n small{margin-top:4px}
-.ov3 .box{min-height:126px}
+/* Übersicht: eigene Zeile hervorgehoben */
 .ov-t tr.me td{background:#26345f}
 .ov-t tr.me td.nm{font-weight:600}
-@media(max-width:390px){.ov3 .ri{display:none}.row>.si+.l b{font-size:12.5px}}
+@media(max-width:390px){.row>.si+.l b{font-size:12.5px}.b-btns button{font-size:14px}}
 
 /* Konto: Guthaben als große Karte */
 .kpi.hero{background:#22305c;border-radius:20px;padding:24px 12px 20px}
