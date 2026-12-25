@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-12";
+const VERSION = "26.12.25-13";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1778,13 +1778,13 @@ function bon(o) {
     ${o.after || ""}
     ${o.short || !nr ? "" : `<div class="b-line"></div><div class="b-mid">${nr}</div>${nr.length % 2 ? "" : barcode(nr)}`}
     ${nr && !o.short ? `<div class="b-row"><span>${new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</span><span>${hhmm(o.at)} Uhr</span></div>` : ""}
-    ${o.by ? `<div>Es kassierte dich: ${esc(o.by)}</div>` : ""}
+    ${o.by ? `<div>Es kassierte Sie: ${esc(o.by)}</div>` : ""}
     <div class="b-star" aria-hidden="true">${"*".repeat(60)}</div>
     <div class="b-mid">${o.foot || "Vielen Dank für Ihr Vertrauen<br>und beehren Sie uns bald wieder!"}</div>
     ${o.short || !nr ? "" : loyalty(o.total)}
   </div>`;
 }
-const bBal = amount => bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
+const bBal = amount => bRow("Guthaben nach Zustimmung", num(r2((session.user.balance || 0) - amount)));
 
 // ----- TAB: KONTO -----
 const payBtns = (key, yes) => `<div class="b-btns">
@@ -2310,7 +2310,7 @@ function toggleGuestQr() {
 }
 // Gast-Token liegt in Kasse_data/guest.json (nur Kollegen mit Haupt-Token können es lesen)
 async function loadGuestTok() {
-  try { const f = await readJson("guest.json", CFG.dataRepo); window._gtok = (f && f.data && f.data.token) || ""; } catch (e) { window._gtok = ""; }
+  try { const f = await readJson("guest.json", CFG.dataRepo); window._gtok = (f && f.data && f.data.token) || ""; window._gtokErr = false; } catch (e) { window._gtok = ""; window._gtokErr = true; }
 }
 async function removeGuestTok() {
   if (!confirm("Gast-Token wirklich entfernen? Gäste können sich dann nicht mehr anmelden.")) return;
@@ -2425,17 +2425,41 @@ function exportBalances() {
 }
 
 // ----- TAB: ADMIN -----
-let qrTimer = null;
+const tokState = (ok, text) => `<div class="tokst ${ok ? "pos" : "neg"}">${text}${ok ? " ✔" : ""}</div>`;
+// Token für den QR-Code der Dienstgruppe: ohne eigene Angabe der Token dieses Geräts. Ein anderer Token (oder "" = entfernt) steht nur
+// auf diesem Gerät, nicht in Kasse_data: dort könnte ihn jeder lesen, der noch den alten Token hat.
+const teamTok = () => { try { const t = localStorage.getItem("kasse_teamtok"); return t === null ? session.token : t; } catch (e) { return session.token; } };
+const teamHtml = () => teamTok()
+  ? tokState(true, "Token hinterlegt") + `<button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button><div id="qr-box" style="text-align:center"></div><button class="bad" onclick="removeTeamTok()">Token entfernen</button>`
+  : tokState(false, "Kein Token hinterlegt") + `<input id="tm-tok" type="password" placeholder="github_pat_…" autocomplete="off"><button class="primary" onclick="saveTeamTok()">Token speichern</button>`;
+const drawTeam = () => { const b = document.querySelector("#team-box"); if (b) b.innerHTML = teamHtml(); };
+function removeTeamTok() {
+  if (!confirm("Token für den QR-Code entfernen? Danach kannst du einen anderen eingeben. Angemeldete Geräte bleiben angemeldet.")) return;
+  try { localStorage.setItem("kasse_teamtok", ""); } catch (e) { return alert("Kann auf diesem Gerät nicht gespeichert werden."); }
+  drawTeam();
+}
+async function saveTeamTok() {
+  const t = $("#tm-tok").value.trim();
+  if (!t) return alert("Bitte zuerst einen Token eingeben.");
+  if (!/^[A-Za-z0-9_\-]{20,}$/.test(t)) return alert("Das sieht nicht wie ein gültiger Token aus.");
+  try {
+    for (const [repo, file] of [[CFG.dataRepo, "users.json"], [CFG.guestRepo, "guests.json"]]) {
+      const res = await fetch(CFG.api + `/repos/${CFG.owner}/${repo}/contents/${file}`, { cache: "no-store", headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github+json" } });
+      if (!res.ok) return alert("Mit diesem Token ist " + repo + " nicht erreichbar (Fehler " + res.status + ").");
+    }
+  } catch (e) { return alert("Prüfung fehlgeschlagen: " + e.message); }
+  try { localStorage.setItem("kasse_teamtok", t); } catch (e) { return alert("Kann auf diesem Gerät nicht gespeichert werden."); }
+  drawTeam();
+}
 function toggleQr() {
   const box = document.querySelector("#qr-box"), btn = document.querySelector("#qr-btn");
   if (!box) return;
-  clearTimeout(qrTimer);
   if (box.innerHTML) { box.innerHTML = ""; btn.textContent = "Token als QR-Code anzeigen"; return; }
   try {
     const qr = qrcode(0, "M");
-    qr.addData(appUrl() + "#t=" + session.token);
+    qr.addData(appUrl() + "#t=" + teamTok());
     qr.make();
-    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div><div class="mut" style="margin-top:8px">Wird nach 60 Sekunden ausgeblendet.</div>`;
+    box.innerHTML = `<div style="background:#fff;display:inline-block;padding:10px;border-radius:12px;margin-top:12px;max-width:100%">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>`;
     const svg = box.querySelector("svg"); if (svg) { svg.style.width = "min(72vw, 280px)"; svg.style.height = "auto"; svg.style.display = "block"; }
     btn.textContent = "QR-Code ausblenden";
   } catch (e) { alert("QR-Code konnte nicht erstellt werden: " + e.message); }
@@ -2673,16 +2697,13 @@ async function renderAdmin() {
     <details class="card ud">
       <summary>${si("key")}<span class="un">Gastzugang Token</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Eigener Token (fine-grained, nur <b>${CFG.guestRepo}</b>, Contents: Read and write). Den Gast-QR-Code zeigt der Kassierer im Tab Kasse. Gäste gelten bis zum Schichtende (Folgetag 08:00), gerechnet ab Anmeldung.</div>
-      <div class="mut">${window._gtok ? "Gast-Token hinterlegt ✔" : "Noch kein Gast-Token hinterlegt."}</div>
-      <input id="gt-tok" type="password" placeholder="github_pat_…" autocomplete="off">
-      <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>
-      ${window._gtok ? `<button class="bad" onclick="removeGuestTok()">Token entfernen</button>` : ""}
+      ${window._gtokErr ? tokState(false, "Gast-Token konnte nicht geladen werden") : window._gtok ? tokState(true, "Gast-Token hinterlegt") + `<button class="bad" onclick="removeGuestTok()">Token entfernen</button>` : tokState(false, "Kein Gast-Token hinterlegt") + `<input id="gt-tok" type="password" placeholder="github_pat_…" autocomplete="off">
+      <button class="primary" onclick="saveGuestTok()">Gast-Token speichern</button>`}
     </details>
     <details class="card ud">
       <summary>${si("qr")}<span class="un">Zugang für Dienstgruppe</span></summary>
       <div class="mut" style="margin:-6px 0 8px">Wer den Code scannt, bekommt den Token auf sein Gerät und meldet sich danach nur mit Name und PIN an. Zeige ihn nur Kollegen, die Zugang erhalten sollen.</div>
-      <button id="qr-btn" onclick="toggleQr()">Token als QR-Code anzeigen</button>
-      <div id="qr-box" style="text-align:center"></div>
+      <div id="team-box">${teamHtml()}</div>
     </details>
     <details class="card ud">
       <summary>${si("db")}<span class="un">Backup</span></summary>

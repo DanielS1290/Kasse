@@ -614,3 +614,4 @@ main:has(>#push-box)>div[id]:empty{display:none}
 .b-head .b-logo{margin:0 0 0 12px;width:66px}
 .b-head small{display:block;font-size:14px;line-height:1.24;color:inherit}
 .bon .b-head h3{text-align:center;margin:9px 0 3px;letter-spacing:.03em}
+.tokst{font-weight:700;text-align:center;margin:12px 0 4px}
