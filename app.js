@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.24-1";
+const VERSION = "26.12.25-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -435,7 +435,7 @@ const extDueSum = () => r2(extDue().reduce((a, o) => a + sum(o), 0));
 function extPayCard() {
   const due = extDue();
   if (!due.length) return "";
-  return `<div class="card warnbox xpay" style="text-align:left"><h3 style="margin-top:0">Bitte bezahlen</h3>
+  return `<div class="card bon xpay" style="text-align:left"><h3 style="margin-top:0">Bitte bezahlen</h3>
     <div style="max-height:40vh;overflow:auto">${due.map(extOrderRow).join("")}</div>
     <div class="row sum"><b>Summe</b><b>${eur(extDueSum())}</b></div>
     <div class="mut" style="text-align:center">Bitte beim Kassierer bezahlen.</div></div>`;
@@ -457,7 +457,7 @@ function renderExtKonto() {
     <div class="mut" style="text-align:center;margin:8px 0 14px">Deine Beträge sammeln sich an. Der Kassierer meldet sich, wenn du bezahlen sollst.</div>
     ${extPayCard() || (gOpenOrders(u).length ? `<div class="card"><h3>Offene Buchungen</h3>${gOpenOrders(u).map(extOrderRow).join("")}</div>` : "")}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
-      <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
+      <button style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Angemeldet als ${esc(gName(u))}</h3>
       <button class="bad" style="margin-top:0" onclick="logout(true)">Abmelden</button>
@@ -1606,6 +1606,10 @@ function renderEintragen() {
       if (/knob|knoblauch/i.test(title)) return h.replace("<b>", '<img class="mug bag" src="knoblauch.png?v=1" alt="">' + "<b>");
       return h;
     }
+    if (key.startsWith("r:")) {
+      const img = /roggen/i.test(title) ? "roggen" : /k(ö|oe)rner/i.test(title) ? "koerner" : /normal/i.test(title) ? "normal" : "";
+      return img ? h.replace("<b>", `<img class="mug roll" src="broetchen-${img}.png?v=1" alt=""><b>`) : h;
+    }
     if (!key.startsWith("m:")) return h;
     if (/kaffee/i.test(title)) return h.replace("<b>", '<img class="mug" src="tasse.png?v=5" alt="">' + "<b>");
     if (/mittag/i.test(title)) return h.replace("<b>", '<img class="mug plate" src="mittag.png?v=1" alt="">' + "<b>");
@@ -1699,7 +1703,7 @@ function renderBroetchen() {
     </div>
     <div class="card"><table class="tbl ov-t">
       <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
-      ${people.map(p => `<tr><td class="nm">${esc(p.name)}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
+      ${people.map(p => `<tr><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
@@ -1721,7 +1725,7 @@ const payBtns = (key, yes) => `
       <button class="ok" onclick="respond('${esc(key)}', true)">✔ ${yes} &amp; bezahlen</button>
       <button class="bad" onclick="respond('${esc(key)}', false)">✘ Ablehnen</button>`;
 const pendingDayCard = ({ e, date, key }) => `
-    <div class="card pending">
+    <div class="card pending bon">
       <h3>Tagesabschluss 24er ${dLabel(date)}</h3>
       <div class="mut" style="margin:-6px 0 8px">von ${esc(e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy)}</div>
       ${e.fixed ? `<div class="mut" style="margin:-4px 0 8px;color:var(--amber)">Vom Kassierer angepasst, vorher ${eur(e.fixed.was)}</div>` : ""}
@@ -1729,7 +1733,7 @@ const pendingDayCard = ({ e, date, key }) => `
       <div class="row sum"><b>Summe</b><b>${eur(sum(e))}</b></div>${payBtns(key, "Zustimmen")}
     </div>`;
 const invoiceCard = i => `
-    <div class="card pending">
+    <div class="card pending bon">
       <h3>${i.ref ? "Korrigierte Rechnung" : "Rechnung bestätigen"}</h3>
       <div class="mut" style="margin:-6px 0 8px">von ${esc(i.createdBy)}</div>
       <div class="row"><span class="l">${esc(i.text)}</span><b>${eur(i.amount)}</b></div>${payBtns("inv:" + i.id, "Bestätigen")}
@@ -1816,7 +1820,7 @@ function renderKonto() {
     ${myPendingInv().map(invoiceCard).join("")}
     ${myPushed().map(pendingDayCard).join("")}
     <div class="card" style="margin-top:26px"><h3>Meine PIN</h3>
-      <button class="primary" style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
+      <button style="margin-top:0" onclick="startPinChange()">PIN ändern</button>
     </div>
     <div class="card"><h3>Handynummer (optional)</h3>
       <div class="mut" style="margin:-6px 0 8px;text-align:center">Für Erinnerungen per WhatsApp vom Kassierer.</div>

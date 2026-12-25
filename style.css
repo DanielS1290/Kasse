@@ -1,5 +1,6 @@
 @font-face{font-family:'Rubik';font-style:normal;font-weight:300 900;font-display:swap;src:url(rubik.woff2) format('woff2')}
-:root{color-scheme:dark;--bg:#1b1c20;--card:#26282e;--card2:#33363d;--line:rgba(255,255,255,.16);--mut:#9a9ca4;--blue:#2563eb;--green:#6ee787;--amber:#ffc857;--red:#ff7b7b;--fire:#ff6a3d}
+/* Farben nach dem Wappen: Nachtblau (Schild), Flammengelb (Schrift und Flamme), Rot und Weiß */
+:root{color-scheme:dark;--bg:#0c1224;--card:#172039;--card2:#273357;--line:rgba(158,178,235,.18);--mut:#9ba7c7;--blue:#6f8df2;--flame:#ffb835;--ink:#141a2e;--green:#62dc92;--amber:#ffb835;--red:#ff8f8a;--fire:#ff6a3d}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{font-family:'Rubik',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0 auto;background:var(--bg);color:#fff;max-width:520px;padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 svg.i{width:24px;height:24px;fill:currentColor;display:block;margin:0 auto 3px}
@@ -404,3 +405,120 @@ nav .nb[hidden]{display:none}
 .xb button{margin:0;width:100%;font-size:14px;padding-left:4px;padding-right:4px;white-space:nowrap}
 .who .exo{display:inline-block;text-align:right;font-size:17px;font-weight:700;line-height:1.15;color:#fff;white-space:nowrap}
 .who .exo small{display:block;font-size:11px;font-weight:600;color:var(--mut)}
+
+/* ===== Optik 26.12.25 (nur Aussehen; vorheriger Stand: Zweig sicherung-26.12.24-1) ===== */
+html{background:var(--bg)}
+/* Beträge untereinander exakt bündig */
+.row b,.hrow .tm,.hrow .ha,.kpi b,.tbl td,.hb b,.daybar,.opt small,.fixr b,.ub{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--flame);outline-offset:2px}
+
+/* Knöpfe: Gelb = Hauptaktion, Blau = Nebenaktion, Rot nur getönt */
+button{border-radius:14px}
+button.primary{background:var(--flame);color:var(--ink)}
+button.primary:disabled{background:var(--card2);color:var(--mut);opacity:.7}
+button.ok{background:#157a45}
+button.bad,button.bad.sm{background:rgba(255,96,88,.17);color:#ffa7a2}
+.eig.duo button:not(.primary){background:#3a4876}
+.amts button.primary,details.ud.sub-ud button:not(.primary):not(.ok):not(.bad){background:#3a4876;color:#fff}
+a.wa{background:#0f7a6e}
+
+/* Eingabefelder: vertieft mit Rand, damit sie nicht wie Knöpfe aussehen */
+input,select,textarea,.pickbtn{background-color:#0a1020;box-shadow:inset 0 0 0 1px rgba(158,178,235,.3);border-radius:14px}
+input::placeholder{color:#7d89aa}
+input[type=checkbox]{accent-color:var(--flame);box-shadow:none}
+input[readonly]{box-shadow:none}
+
+/* Kopf */
+.brand img{height:42px}
+.who span.pos,.who span.warn,.who span.neg{display:inline-block;padding:7px 12px;border-radius:12px;background:var(--card)}
+
+/* Testbetrieb: rot-weiße Warnschraffur wie am Fahrzeugheck */
+.testbanner{display:flex;align-items:center;gap:12px;color:#ffa7a2;font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:none;margin:0 0 10px}
+.testbanner::before,.testbanner::after{content:"";flex:1;height:8px;border-radius:2px;background:repeating-linear-gradient(-45deg,#d92d27 0 8px,#eef1fa 8px 16px)}
+.testbanner::after{background:repeating-linear-gradient(45deg,#d92d27 0 8px,#eef1fa 8px 16px)}
+
+/* Karten */
+.card{border-radius:20px;padding:16px}
+.card.pending{box-shadow:inset 0 0 0 2px var(--flame)}
+.kpi,.ov3 .box{border-radius:18px}
+.card .kpi{background:none;padding:8px 4px}
+.card .kpi+.kpi{border-left:1px solid var(--line);border-radius:0}
+.daybar{border-radius:16px;margin:0 0 14px}
+.warnbox{box-shadow:none;background:rgba(255,184,53,.13)}
+.chip.open,.chip.pushed{background:rgba(255,184,53,.15)}
+.chip.approved{background:rgba(98,220,146,.15)}
+.chip.declined{background:rgba(255,96,88,.17)}
+
+/* Eintragen: Kacheln liegen direkt auf der Seite, Bild oben, Auswahl gelb umrandet */
+main>div.card:has(>.grid3),main>div.card:has(>.grid4){background:none;padding:0;border-radius:0;margin:0 0 12px}
+main>div.card:has(>.grid3) .opt,main>div.card:has(>.grid4) .opt{background:var(--card)}
+main>details.card.ud{margin:12px 0}
+.opt{border-radius:18px;box-shadow:inset 0 0 0 1px rgba(158,178,235,.1)}
+.opt b{font-size:15px;line-height:1.25}
+.opt small{color:#bcc7e4;font-size:13.5px}
+.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid3 .opt:has(img){min-height:112px;padding:12px 4px}
+.opt img.mug.roll{height:38px}
+main>div.card:has(>.opt,>div) .opt.sel,.opt.sel{background:#2f3f72;box-shadow:inset 0 0 0 2px var(--flame)}
+.opt .badge{background:var(--flame);color:var(--ink);font-weight:800;box-shadow:0 0 0 3px var(--bg)}
+details .opt .badge{box-shadow:0 0 0 3px var(--card)}
+main>div.card:has(>.grid3) .opt.done{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--mut)}
+.opt.done img{opacity:.45}
+.opt.done small{color:var(--green);font-size:12px;white-space:nowrap}
+.opt.hid{box-shadow:none}
+/* Sobald etwas ausgewählt ist, bleibt "Buchen" beim Scrollen sichtbar */
+.bookbar:has(>button.primary:not(:disabled)):not(:has(button+button)){position:sticky;bottom:calc(58px + env(safe-area-inset-bottom,0px));z-index:5;padding:14px 0 10px;background:linear-gradient(transparent,var(--bg) 14px)}
+
+/* Kassenbon: Tagesabschluss und Rechnungen, die man bestätigen muss */
+.card.bon{--mut:#56607f;--line:rgba(20,26,46,.28);--amber:#8a5200;background:#f1f4fc;color:var(--ink);border-radius:8px 8px 0 0;border-top:6px solid var(--flame);box-shadow:none;padding:16px 18px 30px;-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%}
+.bon h3+.mut{text-align:center}
+.bon .row{border-bottom-style:dashed}
+.bon .row:has(+ .row.sum){border-bottom:2px solid var(--ink)}
+.bon .row.sum{font-size:19px;padding:13px 0 6px;border-bottom:0}
+.bon.xpay .row b{color:inherit}
+.bon.xpay .row b.pos{color:#11703d}
+.bon button.ok{background:#11703d;color:#fff}
+.bon button.bad{background:#f7dcda;color:#a3211a}
+
+main>details.card.ud[open]>summary{margin-bottom:14px}
+.row.live a.wa{display:block;width:fit-content;margin-top:5px}
+
+/* Umschalter als eine Leiste */
+.seg{gap:4px;padding:4px;border-radius:16px;background:var(--card)}
+.seg button{background:none;border-radius:12px}
+.seg button.on{background:#3a4876;color:#fff}
+
+/* Übersicht */
+.ov-t th.mt,.ov-t td.mt,.ov-t th.mt+th,.ov-t td.mt+td{border-left-color:rgba(158,178,235,.5)}
+.card .ov-t td.nm{overflow-wrap:break-word;hyphens:manual}
+
+/* Balken */
+.hb div{border-radius:7px}.hb u{border-radius:7px}
+
+/* Meldungen und Warten */
+.modal{background:rgba(5,8,18,.92)}
+#busy{background:rgba(5,8,18,.75)}
+.spin{border-color:var(--card2);border-top-color:var(--flame)}
+#status{background:var(--card2)}
+
+/* Navigation: aktives Symbol gelb hinterlegt */
+nav{z-index:6;background:#111930;border-top-color:rgba(158,178,235,.14)}
+nav button{border-top:0;padding:7px 0 8px}
+nav svg.i{box-sizing:content-box;padding:4px 11px;margin-bottom:2px;border-radius:14px}
+nav button.on{color:#fff}
+nav button.on svg.i{color:var(--flame);background:rgba(255,184,53,.16)}
+nav .nb{background:#e0352e}
+
+/* Schmale Handys */
+@media(max-width:390px){
+.brand h1{font-size:16.5px}.brand img{height:36px}
+.who span.pos,.who span.warn,.who span.neg{padding:6px 9px}
+.daybar{font-size:14px;padding:13px 14px}.daybar .amt{font-size:14px;gap:4px}
+.grid3 .opt b{font-size:13.5px}.opt.done small{font-size:10.5px}
+nav button{font-size:9.5px}
+}
+
+/* Anmeldung */
+.login input,.login select{background-color:var(--card)}
+.login img.logo{height:150px;margin-bottom:18px}
+@media(prefers-reduced-motion:reduce){main.in-r,main.in-l{animation:none}}
