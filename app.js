@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-10";
+const VERSION = "26.12.25-11";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1760,11 +1760,11 @@ function barcode(digits) {
 }
 // o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
 // Treueprogramm auf dem Bon: reiner Spaß, es wird nichts gespeichert und nichts eingelöst. 10 Punkte je Euro, angezeigt wird die nächste noch nicht erreichte Prämie.
-const LOYAL = [[50, "1 x Spüldienst (nicht übertragbar)"], [100, "1 x Mitleid vom Kassierer"], [125, "1 warmer Händedruck"], [150, "1 Brötchen vom Vortag"], [200, "1 Kaffee, bereits kalt"], [300, "1 x beim Mittagessen vordrängeln"]];
+const LOYAL = [[50, "1 x Ordnungsdienst (nicht übertragbar)"], [100, "1 x Mitleid vom Kassierer"], [125, "1 warmer Händedruck"], [150, "1 Brötchen vom Vortag"], [200, "1 Kaffee, bereits kalt"], [300, "1 x beim Mittagessen vordrängeln"]];
 function loyalty(total) {
   const pts = Math.max(0, Math.round(total * 10)), n = Math.floor(pts / 300) + 1;
   const [need, prize] = LOYAL.find(l => l[0] > pts) || [300 * n, n + " x beim Mittagessen vordrängeln"];
-  return `<div class="b-line"></div><h3>FLORIAN-PUNKTE</h3><div class="b-mid">Das Treueprogramm ohne Vorteile</div>
+  return `<div class="b-line"></div><h3>EINER-FÜR-ALLE-PUNKTE</h3><div class="b-mid">Das Treueprogramm ohne Vorteile</div>
     ${bRow("Heute gesammelt", pts + (pts === 1 ? " Punkt" : " Punkte"))}
     <div class="b-mid b-gap">Nächste Prämie bei ${need} Punkten:<br>${prize}</div>
     <div class="b-mid b-gap">Punkte verfallen<br>am Ende des Dienstes.</div>`;
