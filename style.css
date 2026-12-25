@@ -591,3 +591,16 @@ main>.kpis .kpi b{font-size:20px;white-space:nowrap}
 
 /* Admin: Benutzerliste mit Linien statt Kästen, wie beim Aufladen */
 details.ud.sub-ud:has(>summary .ur){background:transparent;border-radius:0;border-bottom:1px solid var(--line);margin:0;padding:12px 4px}
+
+/* Kasse: überall 10px Abstand, einzeilige Felder alle 58px hoch */
+main:has(>#push-box){display:flex;flex-direction:column;gap:10px}
+main:has(>#push-box)>*,main:has(>#push-box)>div[id]>*{margin:0}
+main:has(>#push-box)>h2{margin:8px 0 6px}
+main:has(>#push-box)>div[id]{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+main:has(>#push-box)>div[id]:empty{display:none}
+#push-box button{height:58px;padding:0 14px;border-radius:20px}
+.card.one-line{padding:11px 14px}
+.card.one-line .row{min-height:36px}
+.card.one-line button.sm{padding-top:0;padding-bottom:0;height:34px}
+.hrow .ha.pos,.hrow .ha.neg{line-height:22px;white-space:nowrap}
+.b-gap{margin-top:8px}

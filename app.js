@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-7";
+const VERSION = "26.12.25-8";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1759,10 +1759,28 @@ function barcode(digits) {
   return `<svg class="b-code" viewBox="0 0 ${x} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
 }
 // o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
+// Treueprogramm auf dem Bon: reiner Spaß, es wird nichts gespeichert und nichts eingelöst. Der Spruch hängt am Zeitpunkt der Rechnung.
+const LOYAL = [
+  ["1 x Mitleid vom Kassierer", 500],
+  ["1 warmer Händedruck", 1000],
+  ["1 x Spüldienst (nicht übertragbar)", 250],
+  ["1 Kaffee, bereits kalt", 2500],
+  ["1 Brötchen vom Vortag", 1500],
+  ["1 x beim Mittagessen vordrängeln", 5000],
+  ["1 ruhiger Dienst (nie lieferbar)", 99999],
+  ["1 x Recht haben gegen den Koch", 10000]
+];
+function loyalty(total, t) {
+  const pts = Math.max(0, Math.floor(total)), [prize, need] = LOYAL[Math.floor(t / 1000) % LOYAL.length];
+  return `<div class="b-line"></div><h3>FLORIAN-PUNKTE</h3><div class="b-mid">Das Treueprogramm ohne Vorteile</div>
+    ${bRow("Heute gesammelt", pts + (pts === 1 ? " Punkt" : " Punkte"))}${bRow("Gegenwert", "0,00")}
+    <div class="b-mid b-gap">Nächste Prämie:<br>${prize}<br>ab ${need.toLocaleString("de-DE")} Punkten</div>
+    <div class="b-mid b-gap">Punkte verfallen<br>beim nächsten Alarm.</div>`;
+}
 function bon(o) {
   const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + "11269" : "";   // Zeitpunkt + immer 11269
   return `<div class="bon">
-    ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">Essensliste FRW 10/1<br>FRW 10, Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</div>`}
+    ${o.short ? "" : `<img class="b-logo" src="wappen-bon.png?v=1" alt=""><div class="b-mid">FRW 10, Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</div>`}
     <h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}
     ${o.body}
     ${bRow(o.total < 0 ? "Gutschrift" : "zu zahlen", num(Math.abs(o.total)), "b-sum")}
@@ -1771,7 +1789,8 @@ function bon(o) {
     ${nr && !o.short ? `<div class="b-row"><span>${new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" })}</span><span>${hhmm(o.at)} Uhr</span></div>` : ""}
     ${o.by ? `<div>Es kassierte dich: ${esc(o.by)}</div>` : ""}
     <div class="b-star" aria-hidden="true">${"*".repeat(60)}</div>
-    <div class="b-mid">${o.foot || "VIELEN DANK UND BIS BALD!"}</div>
+    <div class="b-mid">${o.foot || "Vielen Dank und beehren<br>Sie uns bald wieder!"}</div>
+    ${o.short || !nr ? "" : loyalty(o.total, t)}
   </div>`;
 }
 const bBal = amount => bRow("Guthaben jetzt", num(session.user.balance)) + bRow("Guthaben danach", num(r2((session.user.balance || 0) - amount)));
@@ -1926,7 +1945,8 @@ async function renderHistorie() {
   // Zeile: (Name) | Text | Uhrzeit | Status bzw. Betrag, darunter der Betrag der Buchung
   const booked = e => e.pos ? esc(e.items[0].name) : (e.items || []).length ? `<details class="hbk"><summary>gebucht</summary>${e.items.map(i => `<div>${i.qty}× ${esc(i.name || i.article)}</div>`).join("")}</details>` : "–";   // Artikel erst nach Antippen
   const hn = n => /^(NFS-S|D-Gast)-/.test(n) ? `<b class="hn gn">${esc(n)}</b>` : String(n).startsWith("Gast_") ? `<b class="hn gn">Gast<br>${esc(n.slice(5))}</b>` : `<b class="hn">${esc(n)}</b>`;   // Gäste zweizeilig
-  const row = (t, name, text, cls, label, amount, res) => ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : hn(name)}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr"><span class="chip ${cls}">${label}</span>${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
+  const row = (t, name, text, cls, label, amount, res) =>   // cls "pos"/"neg" = Kontobewegung: nur der farbige Betrag, keine Blase
+    ({ t, html: `<div class="hrow ${isUser ? "own" : ""}">${isUser ? "" : hn(name)}<span class="hi">${text}</span><small class="tm">${hhmm(t)}</small><span class="hr">${cls === "pos" || cls === "neg" ? `<b class="ha ${cls}">${label}</b>` : `<span class="chip ${cls}">${label}</span>`}${amount == null ? "" : `<b class="ha">${eur(amount)}</b>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span></div>` });
   let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
@@ -1936,7 +1956,7 @@ async function renderHistorie() {
     const rows = [
       ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, booked(e), e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved)),
       ...ivs.map(iv => row(iv.respondedAt || iv.createdAt, iv.name || iv.user, "Rechnung: " + esc(iv.text), iv.status, statusLabel(iv.status), iv.amount, iv.resolved)),
-      ...cr.map(c => row(c.at, c.name || c.user, esc(crText(c)), c.amount < 0 ? "declined" : "approved", crAmt(c)))
+      ...cr.map(c => row(c.at, c.name || c.user, esc(crText(c)), c.amount < 0 ? "neg" : "pos", crAmt(c)))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
     html += `<div class="card">
       <div class="row" style="padding-top:0"><b>${d}.${m}.${y.slice(2)}</b>${(() => { const t = Math.round((cr.reduce((a, c) => a + c.amount, 0) - entries.filter(e => e.status !== "declined").reduce((a, e) => a + sum(e), 0) - ivs.filter(v => v.status === "approved").reduce((a, v) => a + v.amount, 0)) * 100) / 100; return `<b class="${t < 0 ? "neg" : t > 0 ? "pos" : ""}">${t < 0 ? "−" : t > 0 ? "+" : ""}${eur(Math.abs(t))}</b>`; })()}</div>
@@ -2347,11 +2367,11 @@ async function renderKasse() {
     <div id="dec-box"></div>
     <div class="card"><h3>${si("paid")}Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
-    <div class="card"><div class="row" style="padding:0">${si("bread")}<span class="l" style="flex:1;min-width:0;text-align:left"><b>Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
+    <div class="card one-line"><div class="row" style="padding:0">${si("bread")}<span class="l" style="flex:1;min-width:0;text-align:left"><b>Knoblauchbaguette Sonntag</b></span><button class="sm ${sundayOn() ? "bad" : "ok"}" style="flex:0 0 auto;width:auto;margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></div></div>
     <div id="ext-box"></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
-    ${window._lastInv ? `<div class="card" style="margin-top:18px"><h3>Rechnung gestellt ✔</h3>
+    ${window._lastInv ? `<div class="card"><h3>Rechnung gestellt ✔</h3>
       <div>${esc(window._lastInv.name)}: ${eur(window._lastInv.amount)} – ${esc(window._lastInv.text)}</div>
       ${hasPhone(byId(window._lastInv.user)) ? `<a class="wa" style="display:block;margin-top:10px;text-align:center" href="${waLink(byId(window._lastInv.user), `Hallo ${window._lastInv.name}, du hast eine Rechnung "${window._lastInv.text}" über ${eur(window._lastInv.amount)}. Bitte in der Kasse-App bestätigen: ${appUrl()}`)}" ${waTarget}>Jetzt per WhatsApp benachrichtigen</a>` : ""}
     </div>` : ""}
