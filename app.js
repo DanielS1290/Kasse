@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-3";
+const VERSION = "26.12.26-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -622,7 +622,7 @@ function logout(ask) {
   if (session && session.role === "guest") guestMode = true;   // nächster Gast auf demselben Handy
   closePayCall();
   session = null;
-  cart = {}; payDraft = { a: "", t: "" };
+  cart = {}; payDraft = { a: "", t: "" }; altDraft = {};
   popupLater.clear();
   removePopup();
   try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); localStorage.removeItem("kasse_guest"); } catch (e) {}
@@ -1704,21 +1704,21 @@ function renderEintragen() {
     if (!sn.length && !dr.length) return "";
     const n = Object.entries(cart).filter(([k]) => k.startsWith("s:") || k.startsWith("d:")).reduce((a, [, q]) => a + q, 0);
     const part = (label, list, pre) => list.length ? `<div class="sub">${label}</div><div class="grid3">${list.map(a => tile(pre + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div>` : "";
-    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
+    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un head">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
-    <div class="testbanner"><span>Testbetrieb</span></div>
+    <div class="testbanner"><span>Testbetrieb<small>(parallel in Papierliste eintragen)</small></span></div>
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
       <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
+    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub head">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
     ${session.role === "guest" && !extMe() ? "" : `<details class="card ud" ${openG.pay ? "open" : ""} ontoggle="openG.pay=this.open"><summary class="ctr"><span class="un">An die Kasse zahlen</span></summary>
-      <div class="mut">Etwas aus der Kasse gekauft, z.B. einen Joghurt? ${extMe() ? "Der Betrag kommt zu deinem offenen Betrag dazu." : "Der Betrag wird sofort von deinem Guthaben abgebucht."}</div>
+      <div class="mut">${extMe() ? "Der Betrag kommt zu deinem offenen Betrag dazu." : "Der Betrag wird sofort von deinem Guthaben abgebucht."}</div>
       <div class="eig payin"><input id="pk-amt" type="text" inputmode="numeric" placeholder="0,00 €" aria-label="Betrag in Euro" value="${esc(payDraft.a)}" oninput="fmtMoney(this);payDraft.a=this.value"><input id="pk-txt" placeholder="Betreff" aria-label="Betreff" maxlength="40" autocomplete="off" value="${esc(payDraft.t)}" oninput="payDraft.t=this.value"></div>
       <button class="primary" onclick="payKasse()">An Kasse senden</button>
     </details>`}
@@ -1796,7 +1796,7 @@ function renderBroetchen() {
       : `<div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>`}
     </div>
     <div class="card"><table class="tbl ov-t">
-      <tr><th class="nm">${people.length ? `<span class="ppl"><b>${people.length}</b>${people.length === 1 ? "Person" : "Personen"}</span>` : ""}</th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th>${dn.map(n => `<th class="c"><span class="v">${esc(n)}</span></th>`).join("")}${oneAb ? `<th class="c"><span class="v">Abend</span></th>` : ""}</tr>
+      <tr><th class="nm">${people.length ? `<span class="ppl"><b>${people.length}</b>${people.length === 1 ? "Person" : "Personen"}<br>eingetragen</span>` : ""}</th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th>${dn.map(n => `<th class="c"><span class="v">${esc(n)}</span></th>`).join("")}${oneAb ? `<th class="c"><span class="v">Abend</span></th>` : ""}</tr>
       ${people.map(p => `<tr${p._k === session.github ? ' class="me"' : ""}><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${x(p.mittag)}</td>${dn.map(n => `<td class="c">${x(p.dinners.filter(q => q === n).length)}</td>`).join("")}${oneAb ? `<td class="c">${x(p.abend)}</td>` : ""}</tr>`).join("") || `<tr><td colspan="${names.length + 2 + dn.length + (oneAb ? 1 : 0)}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
@@ -2406,20 +2406,64 @@ async function saveGuestTok() {
   render();
 }
 // Alternatives Frühstück: genau eine Variante gleichzeitig (Baguette, Rührei oder Freitext); bis Schichtende 08:00
-const ALT = { baguette: { label: "Knoblauch-/Kräuterbaguette", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rühreier", items: () => [{ id: "ruehrei", name: "Rühreier", price: 2 }] }, free: { label: "Eigene Auswahl (bis 3)" } };
-// Eigene Auswahl: bis zu 3 Zeilen mit Name und Preis, für Frühstück (alt-…) und Abendessen (din-…)
-const altInputs = (pre, label, vals) => [0, 1, 2].map(k => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-n${k}" placeholder="${label} ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${vals[k] ? esc(vals[k].name) : ""}"><input id="${pre}-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${vals[k] ? String(vals[k].price).replace(".", ",") : ""}"></div>`).join("");
+const ALT = { baguette: { label: "Knoblauch-/Kräuterbaguette", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rühreier", items: () => [{ id: "ruehrei", name: "Rühreier", price: 2 }] }, free: { label: "Eigene Auswahl (bis 5)" } };
+// Eigene Auswahl: bis zu 5 Zeilen mit Name und Preis, für Frühstück (alt-…) und Abendessen (din-…)
+const ALT_MAX = 5;
+const ALT_LABEL = { alt: "Frühstück", din: "Abendessen" };
+let altDraft = {};   // Eingaben, die noch nicht gespeichert sind (überstehen ein Neuzeichnen)
+// zuletzt gespeicherte Liste, auch wenn gerade ausgeschaltet
+const altSaved = pre => pre === "din" ? (config.dinner && config.dinner.items) || []
+  : (config.sunday && (config.sunday.free || (config.sunday.items || []).filter(i => String(i.id).startsWith("frei")))) || [];
+function altVals(pre) {
+  if (!altDraft[pre]) altDraft[pre] = altSaved(pre).map(i => ({ n: i.name, p: String(i.price).replace(".", ",") }));
+  if (!altDraft[pre].length) altDraft[pre] = [{ n: "", p: "" }];
+  return altDraft[pre];
+}
+function altRows(pre) {
+  const l = altVals(pre);
+  return l.map((v, k) => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-n${k}" placeholder="${ALT_LABEL[pre]} ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${esc(v.n)}" oninput="altDraft.${pre}[${k}].n=this.value"><input id="${pre}-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${esc(v.p)}" oninput="altDraft.${pre}[${k}].p=this.value">${l.length > 1 ? `<button class="altx" title="Zeile entfernen" onclick="altDel('${pre}',${k})">${mdi(MDI.close, 18)}</button>` : ""}</div>`).join("") +
+    (l.length < ALT_MAX ? `<button onclick="altAdd('${pre}')">+ Hinzufügen</button>` : "");
+}
+const altDraw = pre => { $(`#${pre}-rows`).innerHTML = altRows(pre); };
+function altAdd(pre) { if (altDraft[pre].length < ALT_MAX) altDraft[pre].push({ n: "", p: "" }); altDraw(pre); $(`#${pre}-n${altDraft[pre].length - 1}`).focus(); }
+function altDel(pre, k) { altDraft[pre].splice(k, 1); altDraw(pre); }
+const altInputs = pre => `<div id="${pre}-rows">${altRows(pre)}</div><button class="primary" onclick="altSave('${pre}')">Speichern</button>`;
 function altRead(pre, idPre, what) {
-  const items = [];
-  for (let k = 0; k < 3; k++) {
-    const name = ($(`#${pre}-n${k}`).value || "").trim(), raw = ($(`#${pre}-p${k}`).value || "").trim();
+  const items = [], old = altSaved(pre), low = n => n.toLowerCase();
+  for (const [k, v] of altVals(pre).entries()) {
+    const name = v.n.trim().slice(0, 40), raw = v.p.trim();
     if (!name && !raw) continue;
     const price = parseFloat(raw.replace(",", "."));
     if (!name || !(price >= 0 && price <= 50)) return void alert("Zeile " + (k + 1) + ": bitte Name und Preis (in €) eingeben.");
-    items.push({ id: idPre + (k + 1) + "-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 });
+    if (items.some(i => low(i.name) === low(name))) return void alert("Bitte jede Möglichkeit nur einmal eintragen.");
+    // gleicher Name behält seine Kennung, damit Gebuchtes auch nach dem Speichern als gebucht gilt
+    const same = old.find(i => low(i.name) === low(name)), base = idPre + "-" + (low(name).replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x");
+    let id = same ? same.id : base;
+    for (let n = 2; items.some(i => i.id === id) || (!same && old.some(i => i.id === id)); n++) id = base + "-" + n;
+    items.push({ id, name, price: Math.round(price * 100) / 100 });
   }
   if (!items.length) return void alert(`Bitte mindestens ${what} mit Preis eintragen.`);
   return items;
+}
+// Speichern ändert nur die Liste; eingeschaltet oder ausgeschaltet bleibt, wie es ist
+async function altSave(pre) {
+  const items = altRead(pre, pre === "alt" ? "frei" : "ab", pre === "alt" ? "ein Frühstück" : "ein Abendessen");
+  if (!items) return;
+  const on = pre === "alt" ? altMode() === "free" : dinnerOn();
+  try {
+    await updateJson("config.json", c => {
+      c = c || defaultConfig();
+      if (pre === "din") c.dinner = { ...(c.dinner || { active: false }), items };
+      else { c.sunday = c.sunday || {}; c.sunday.free = items; if (c.sunday.mode === "free") c.sunday.items = items; }
+      return c;
+    }, "Alternatives " + ALT_LABEL[pre] + " gespeichert – " + session.name);
+    delete altDraft[pre];
+    cart = {};
+    await loadData();
+    try { await syncGuestConfig(); } catch (e) {}
+    render();
+    showNotice("Gespeichert", on ? "Die Auswahl auf der Startseite ist aktualisiert." : "Noch nicht eingeschaltet.");
+  } catch (e) { alert("Fehler: " + e.message); }
 }
 const altMode = () => (sundayOn() ? (config.sunday.mode || "baguette") : null);
 async function setAlt(mode) {
@@ -2430,7 +2474,8 @@ async function setAlt(mode) {
     if (!items) return;
   } else if (on) items = ALT[mode].items();
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; if (on && mode === "free") c.sunday.free = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
+    if (on && mode === "free") delete altDraft.alt;
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
@@ -2440,21 +2485,21 @@ async function setAlt(mode) {
 async function setDinner() {
   const on = !dinnerOn(), items = on ? altRead("din", "ab", "ein Abendessen") : null;
   if (on && !items) return;
-  if (on && new Set(items.map(i => i.name.toLowerCase())).size < items.length) return alert("Bitte jede Möglichkeit nur einmal eintragen.");
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.dinner = on ? { active: true, until: new Date(shiftInfoAt(Date.now()).end).toISOString(), items } : { active: false }; return c; }, "Alternatives Abendessen " + (on ? "an" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.dinner = on ? { active: true, until: new Date(shiftInfoAt(Date.now()).end).toISOString(), items } : { active: false, items: (c.dinner && c.dinner.items) || [] }; return c; }, "Alternatives Abendessen " + (on ? "an" : "aus") + " – " + session.name);
+    if (on) delete altDraft.din;
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
     render();
   } catch (e) { alert("Fehler: " + e.message); }
 }
-const dinnerCard = () => `<details class="card ud" ${openG.din ? "open" : ""} ontoggle="openG.din=this.open"><summary>${si("food")}<span class="un">Alternatives Abendessen</span></summary><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>Eigene Auswahl (bis 3)</b></span><button class="sm ${dinnerOn() ? "bad" : "ok"}" onclick="setDinner()">${dinnerOn() ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 3 Möglichkeiten mit Preis. Eingeschaltet ersetzen sie „Abendessen“ auf der Startseite, bis zum Dienstende um 08:00.</div>${altInputs("din", "Abendessen", dinnerItems())}</details>`;
+const dinnerCard = () => `<details class="card ud" ${openG.din ? "open" : ""} ontoggle="openG.din=this.open"><summary>${si("food")}<span class="un">Alternatives Abendessen</span></summary><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>Eigene Auswahl (bis 5)</b></span><button class="sm ${dinnerOn() ? "bad" : "ok"}" onclick="setDinner()">${dinnerOn() ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten mit Preis. Eingeschaltet ersetzen sie „Abendessen“ auf der Startseite, bis zum Dienstende um 08:00.</div>${altInputs("din")}</details>`;
 const altCard = () => {
-  const cur = altMode(), it = sundayItems();
+  const cur = altMode();
   const row = (m, lbl) => `<div class="row"><span class="l" style="text-align:left"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
-  const inputs = altInputs("alt", "Frühstück", cur === "free" ? it : []);
-  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 3 Möglichkeiten mit Preis, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
+  const inputs = altInputs("alt");
+  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten mit Preis, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
 };
 async function renderKasse() {
   const main = document.querySelector("#main");
