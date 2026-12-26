@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-6";
+const VERSION = "26.12.26-7";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -305,21 +305,24 @@ const DAYS_BACK = 60;
 const unresolved = e => !e.guest && (e.items || []).length > 0 && (e.status === "open" || e.status === "pushed" || (e.status === "declined" && !e.resolved));
 const dayMeta = () => { try { return JSON.parse(localStorage.getItem("kasse_days") || "{}"); } catch (e) { return {}; } };
 const cashOf = day => (day.entries || []).filter(e => e.paidCash).map(e => [e.respondedAt, sum(e)]);
+const chargedOf = day => (day.entries || []).filter(e => !e.guest && e.status === "approved").map(e => [e.respondedAt, sum(e)]);   // vom Guthaben abgebucht
+let dayCharged = [];
 let dayCash = [];   // Barzahlungen der Gäste aus früheren Diensten [[Zeitpunkt, Betrag]]
 async function loadOpenDays(today) {
   const files = (await listDayFiles()).filter(f => f.name !== today + ".json"), old = dayMeta(), meta = {}, out = [];
-  const load = files.filter((f, i) => { const m = old[f.name]; if (m && m.sha === f.sha && !m.open) { meta[f.name] = m; return false; } return m || i < DAYS_BACK; });
+  const load = files.filter((f, i) => { const m = old[f.name]; if (m && m.sha === f.sha && !m.open && m.ab) { meta[f.name] = m; return false; } return m || i < DAYS_BACK; });
   for (let i = 0; i < load.length; i += 6) {
     const part = await Promise.all(load.slice(i, i + 6).map(loadDayFile));
     part.forEach((d, k) => {
       if (!d) return;
       const f = load[i + k], open = d.entries.some(unresolved);
-      meta[f.name] = { sha: f.sha, open, cash: cashOf(d) };
+      meta[f.name] = { sha: f.sha, open, cash: cashOf(d), ab: chargedOf(d) };
       if (open) out.push(d);
     });
   }
   try { localStorage.setItem("kasse_days", JSON.stringify(meta)); } catch (e) {}
   dayCash = Object.values(meta).flatMap(m => m.cash || []);
+  dayCharged = Object.values(meta).flatMap(m => m.ab || []);
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 const allDays = () => [...openDays, todayFile];
@@ -1243,7 +1246,7 @@ async function deleteUser(i) {
     await loadData();
     const id = target.github, u = userBy(id), bal = r2((u && u.balance) || 0);
     const open = r2(listBy(e => e.user === id && unresolved(e)).reduce((a, x) => a + sum(x.e), 0) + allInv.filter(v => v.user === id && (v.status === "pending" || (v.status === "declined" && !v.resolved))).reduce((a, v) => a + v.amount, 0));
-    if (open > 0) throw bizErr(target.name + " hat noch " + eur(open) + " offen. Bitte erst im Tab Kasse klären, dann löschen.");
+    if (open > 0) throw bizErr(target.name + " hat noch " + eur(open) + " offen. Bitte erst kassieren, dann löschen.");
     if (!confirm("Benutzer „" + target.name + "“ wirklich löschen?" + (bal ? "\n\nACHTUNG: Auf dem Konto sind noch " + eur(bal) + ". " + (bal > 0 ? "Bitte vorher auszahlen (Tab Kasse → Guthaben → Abziehen), sonst ist das Geld weg." : "Diese Schulden verfallen.") : "") + "\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
     await updateJson("users.json", users => users.filter(x => x.github !== id), "Benutzer gelöscht: " + target.name + " (Guthaben " + eur(bal) + ")");
     allUsers = allUsers.filter(x => x.github !== id);
@@ -1718,12 +1721,12 @@ function renderEintragen() {
     <div class="diet"><button onclick="dietInfo('Vegan')">Vegan</button><button onclick="dietInfo('Vegetarisch')">Vegetarisch</button></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
+    <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     ${session.role === "guest" && !extMe() ? "" : `<details class="card ud" ${openG.pay ? "open" : ""} ontoggle="openG.pay=this.open"><summary class="ctr"><span class="un">An die Kasse zahlen</span></summary>
       <div class="mut">${extMe() ? "Der Betrag kommt zu deinem offenen Betrag dazu." : "Der Betrag wird sofort von deinem Guthaben abgebucht."}</div>
       <div class="eig payin"><input id="pk-amt" type="text" inputmode="numeric" placeholder="0,00 €" aria-label="Betrag in Euro" value="${esc(payDraft.a)}" oninput="fmtMoney(this);payDraft.a=this.value"><input id="pk-txt" placeholder="Betreff" aria-label="Betreff" maxlength="40" autocomplete="off" value="${esc(payDraft.t)}" oninput="payDraft.t=this.value"></div>
       <button class="primary" onclick="payKasse()">An Kasse senden</button>
     </details>`}
-    <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" && !extMe() ? `<button style="margin-top:8px" onclick="logout(true)">Abmelden</button>` : ""}
@@ -2257,12 +2260,30 @@ function cashState() {
   const move = add(cashList.filter(c => c.kind === "move" && after(c.at)), c => c.amount);
   return { base, up, out, guest, move, soll: r2(base.amount + up + out + guest + move) };
 }
+// Statistik: wem gehört das Bargeld, und was wurde diesen Monat verrechnet (vom Guthaben, ohne neues Bargeld)
+function cashStats(c) {
+  const staff = allUsers.filter(u => u.role !== "guest"), add = l => r2(l.reduce((a, x) => a + x, 0));
+  const credit = add(staff.map(u => Math.max(0, u.balance || 0)));
+  const owed = add([...staff.map(u => Math.max(0, -(u.balance || 0))), ...guests.map(g => Math.max(0, gOpenSum(g)))]);
+  const month = t => !!t && dayStr().slice(0, 7) === new Date(t).toLocaleDateString("sv-SE").slice(0, 7);
+  const kinds = [
+    ["Tagesabschluss", add([...dayCharged, ...chargedOf(todayFile)].filter(x => month(x[0])).map(x => x[1]))],
+    ["Rechnungen", add(allInv.filter(i => i.status === "approved" && month(i.respondedAt)).map(i => i.amount))],
+    ["An die Kasse", add(creditList.filter(x => isPay(x) && month(x.at)).map(x => -x.amount))],
+    ["Gutschriften", -add(creditList.filter(x => !x.kind && month(x.at)).map(x => x.amount))]
+  ];
+  const row = (t, n, cls = "") => `<div class="row"><span class="l">${t}</span><b class="${cls}">${n < 0 ? "−" : ""}${eur(Math.abs(n))}</b></div>`;
+  return `<div class="mut" style="margin:14px 0 4px;text-align:center"><b>Statistik</b></div>`
+    + (c ? row("Guthaben der Kollegen", -credit) + row("<b>Gehört der Kasse</b>", r2(c.soll - credit), c.soll < credit ? "neg" : "pos") : row("Guthaben der Kollegen", credit))
+    + (owed ? row("Noch zu bekommen", owed, "warn") : "")
+    + `<div class="mut" style="margin:10px 0 2px">Diesen Monat verrechnet</div>` + kinds.map(k => row(k[0], k[1], k[1] < 0 ? "neg" : "")).join("");
+}
 function cashKpi() {
   const c = cashState(), sg = n => (n < 0 ? "−" : "+") + eur(Math.abs(n));
-  if (!c) return `<div class="mut" style="margin:6px 0">Noch nicht gezählt. Bargeld zählen und eintragen, ab dann rechnet die App den Soll-Bestand mit.</div>`;
+  if (!c) return `<div class="mut" style="margin:6px 0">Noch nicht gezählt. Bargeld zählen und eintragen, ab dann rechnet die App den Soll-Bestand mit.</div>` + cashStats(c);
   const row = (t, n) => n ? `<div class="row"><span class="l">${t}</span><b class="${n < 0 ? "neg" : "pos"}">${sg(n)}</b></div>` : "";
   return `<div class="kpi" style="background:none;padding:8px"><b>${eur(c.soll)}</b><span>müssten in der Kasse sein</span></div>
-    <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Abzüge", c.out)}${row("Entnahmen / Einlagen", c.move)}`;
+    <div class="row"><span class="l">Gezählt am ${dm(c.base.at)}<small>${esc(c.base.by)}</small></span><b>${eur(c.base.amount)}</b></div>${row("Aufladungen", c.up)}${row("Gäste bar", c.guest)}${row("Abzüge", c.out)}${row("Entnahmen / Einlagen", c.move)}${cashStats(c)}`;
 }
 const cashHtml = () => `<details class="card ud"><summary>${si("register")}<span class="un">Barkasse</span></summary><div id="cash-kpi">${cashKpi()}</div>
       <label for="ca-amt">Gezählter Bestand in €</label>
@@ -2304,7 +2325,7 @@ function guestCard() {
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
-// NFS-Schüler und Dauergäste: stehen hier, bis der Admin sie löscht; gesammelte Beträge, unabhängig vom Tagesabschluss
+// NFS-Schüler und Dauergäste: stehen hier, bis Kassierer oder Admin sie löschen (nur ohne offenen Betrag); gesammelte Beträge, unabhängig vom Tagesabschluss
 function extHtml() {
   const l = guests.filter(isExt).sort((a, b) => gName(a).localeCompare(gName(b), "de"));
   if (!l.length) return "";
@@ -2312,7 +2333,8 @@ function extHtml() {
     const o = gOpenOrders(g), at = o.map(x => x.payCallAt || "").sort().pop(), days = [...new Set(o.filter(x => !x.pos).map(x => x.date))].sort(), pos = o.filter(x => x.pos), tot = gOpenSum(g);
     const info = [!days.length ? "" : days.length === 1 ? shiftWord(g) + dLabel(days[0]) : `${days.length} Dienste seit ${dLabel(days[0])}`, ...pos.map(x => esc(x.items[0].name) + " " + eur(sum(x))), at ? "angefordert " + dm(at) : ""].filter(Boolean).join(" · ") || "nichts offen";
     return `<div class="xr"><div class="row"><span class="l"><b>${esc(gName(g))}</b><small>${info}</small></span><b class="${tot < 0 ? "pos" : ""}">${eur(tot)}</b></div>
-      ${!o.length ? "" : `<div class="xb"><button class="sm" ${tot > 0 ? "" : "disabled"} onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">${tot < 0 ? "Bar ausgezahlt" : tot ? "Bar kassiert" : "Ausgeglichen"}</button></div>`}</div>`;
+      ${!o.length ? "" : `<div class="xb"><button class="sm" ${tot > 0 ? "" : "disabled"} onclick="callExt('${esc(g.id)}')">${at ? "Erneut anfordern" : "Zahlung anfordern"}</button><button class="sm ok" onclick="settleGuest('${esc(g.id)}')">${tot < 0 ? "Bar ausgezahlt" : tot ? "Bar kassiert" : "Ausgeglichen"}</button></div>`}
+      ${gBusy(g) ? "" : `<div class="xb"><button class="sm bad" onclick="extDelete('gast-${esc(g.id)}')">Konto löschen</button></div>`}</div>`;
   }).join("")}</div>`;
 }
 async function callExt(id) {
@@ -2808,7 +2830,7 @@ async function extDelete(id) {
     const g = guests.find(x => "gast-" + x.id === id);
     if (!g) throw bizErr("Konto nicht mehr vorhanden.");
     const check = x => {
-      if (gBusy(x)) throw bizErr(gName(x) + " hat noch " + eur(gOpenSum(x)) + " offen. Bitte erst im Tab Kasse klären, dann löschen.");
+      if (gBusy(x)) throw bizErr(gName(x) + " hat noch " + eur(gOpenSum(x)) + " offen. Bitte erst kassieren, dann löschen.");
     };
     check(g);
     if (!confirm("Konto „" + gName(g) + "“ wirklich löschen?\nBisherige Buchungen bleiben in der Historie erhalten.")) return;
