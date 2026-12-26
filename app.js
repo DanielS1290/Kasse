@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-7";
+const VERSION = "26.12.26-8";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1337,7 +1337,7 @@ const itemRows = e => (e.items || []).map(i => `<div class="row"><span class="l"
 const loading = t => `<div class="card mut">${t}</div>`;
 
 // Umschalter über „Anmelden“: zwischen Mitarbeiter- und Gast-Anmeldung wechseln
-const loginSeg = g => `<div class="seg"><button class="${g ? "" : "on"}" onclick="guestMode=false;renderLogin()">Mitarbeiter</button><button class="${g ? "on" : ""}" onclick="guestMode=true;renderLogin()">Gast</button></div>`;
+const loginSeg = g => `<div class="seg"><button class="${g ? "" : "on"}" onclick="guestMode=false;renderLogin()">FRW 10/1</button><button class="${g ? "on" : ""}" onclick="guestMode=true;renderLogin()">Gast</button></div>`;
 function renderLogin() {
   if (guestMode ?? (guestToken() && !storedToken())) return renderGuest();
   document.querySelector("#app").innerHTML = `
@@ -2321,7 +2321,7 @@ function guestCard() {
   if (!guestRepoOk) return `<div class="card"><h3>${si("guests")}Gäste</h3><div class="mut">Repo ${CFG.guestRepo} nicht erreichbar. Das Zugangs-Token der Kollegen braucht Lese-/Schreibrecht auf ${CFG.guestRepo}.</div></div>`;
   const list = guests.filter(g => gActive(g) && !isExt(g)).sort((a, b) => a.name.localeCompare(b.name, "de"));   // nur normale Gäste, nur die Namen
   const rows = list.length ? `<div style="text-align:center;font-weight:700;overflow-wrap:anywhere">${list.map(g => esc(g.name)).join(", ")}</div>` : "";
-  const wrapO = list.length ? `<div class="card"><h3>${si("guests")}Gäste</h3>` : `<details class="card ud"><summary>${si("guests")}<span class="un">Gäste</span></summary>`, wrapC = list.length ? `</div>` : `</details>`;
+  const wrapO = `<details class="card ud" ${openG.guests ? "open" : ""} ontoggle="openG.guests=this.open"><summary>${si("guests")}<span class="un">Gäste</span></summary>`, wrapC = `</details>`;
   return `${wrapO}${rows || `<div class="mut">Keine Gäste angemeldet.</div>`}
     ${window._gtok ? `<button id="gqr-btn" onclick="toggleGuestQr()">Gast-QR-Code anzeigen</button><div id="gqr-box" style="text-align:center"></div>` : `<div class="mut" style="margin-top:8px">Für den Gast-QR-Code muss der Admin den Gast-Token im Tab Admin hinterlegen.</div>`}${wrapC}`;
 }
