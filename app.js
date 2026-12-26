@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-2";
+const VERSION = "26.12.26-3";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -291,8 +291,9 @@ let lastLoad = 0, lastFull = 0;
 // Kleiner Takt zwischendurch: nur Buchungen und Rechnungen (Kasse: auch Gäste), schont das gemeinsame GitHub-Limit
 async function loadLight() {
   const s = session, w = writeSeq, date = dayStr();
-  const [t, inv] = await Promise.all([readJson(`days/${date}.json`), loadInvoices(), activeTab === "kasse" ? loadGuests() : null]);
+  const [t, inv, , cr] = await Promise.all([readJson(`days/${date}.json`), loadInvoices(), activeTab === "kasse" ? loadGuests() : null, activeTab === "kasse" ? loadCredits() : null]);
   if (session !== s || w !== writeSeq) return;
+  if (cr) creditList = cr;
   todayFile = { date, entries: (t && t.data.entries) || [] };
   allInv = inv;
   lastLoad = Date.now();
@@ -371,7 +372,7 @@ async function heal() {
 // Ihre Beträge sammeln sich über mehrere Dienste an, der Tagesabschluss lässt sie aus. Der Kassierer fordert einzeln an oder kassiert bar.
 // Rechnungen (+) und Gutschriften (−) sind eigene Einträge in orders mit pos: true und zählen einfach in die Summe.
 // guests.json: [{ id, name, createdAt, until, orders: [{ date, items, status: "open"|"paid", createdAt, paidAt, paidBy, logged }] }]
-let guests = [], guestRepoOk = false, guestHk = false, guestMode = false;
+let guests = [], guestRepoOk = false, guestHk = false, guestMode = null;   // guestMode null: Anmeldeseite passend zum gespeicherten Token
 const guestToken = () => { try { return localStorage.getItem("kasse_gtoken") || ""; } catch (e) { return ""; } };
 const KIND = { nfs: { label: "NFS-Schüler", pre: "NFS-S-" }, dauer: { label: "Dauergast", pre: "D-Gast-" } };
 const isExt = g => !!(g && KIND[g.kind]);
@@ -395,7 +396,7 @@ async function loadGuestData() {
 function setGuest(me) {
   session.user = me;
   session.name = me.name;
-  todayFile = { date: dayStr(), entries: (me.orders || []).filter(o => o.date === dayStr() && !o.pos).map(o => ({ user: me.id, name: me.name, items: o.items, status: o.status === "paid" ? "approved" : "open" })) };
+  todayFile = { date: dayStr(), entries: (me.orders || []).filter(o => o.date === dayStr() && !o.pos).map(o => ({ user: me.id, name: me.name, items: o.items, status: o.status === "paid" ? "approved" : "open", createdAt: o.createdAt })) };
 }
 
 
@@ -483,7 +484,7 @@ const guestTodayEntries = () => guests.flatMap(g => gOpenOrders(g).filter(o => o
 
 // Artikel & Preise ins Gast-Repo spiegeln (nur wenn sich etwas geändert hat)
 async function syncGuestConfig() {
-  const want = JSON.parse(JSON.stringify({ breakfast: config.breakfast, rolls: config.rolls, meals: config.meals, snacks: config.snacks || [], drinks: config.drinks || [], extras: config.extras, sunday: config.sunday }));
+  const want = JSON.parse(JSON.stringify({ breakfast: config.breakfast, rolls: config.rolls, meals: config.meals, snacks: config.snacks || [], drinks: config.drinks || [], extras: config.extras, sunday: config.sunday, dinner: config.dinner }));
   const cur = await readJson("config.json", CFG.guestRepo);
   if (cur && JSON.stringify(cur.data) === JSON.stringify(want)) return;
   await writeJson("config.json", want, "Artikel & Preise aus Kasse übernommen", cur ? cur.sha : undefined, CFG.guestRepo);
@@ -621,7 +622,7 @@ function logout(ask) {
   if (session && session.role === "guest") guestMode = true;   // nächster Gast auf demselben Handy
   closePayCall();
   session = null;
-  cart = {};
+  cart = {}; payDraft = { a: "", t: "" };
   popupLater.clear();
   removePopup();
   try { localStorage.removeItem("kasse_user"); localStorage.removeItem("kasse_pin"); localStorage.removeItem("kasse_guest"); } catch (e) {}
@@ -687,32 +688,37 @@ function addToGuest(list, op) {
   return list;
 }
 
+// Storno in der offenen Buchung von heute: Mitarbeiter in der Tagesdatei, Gäste in ihren Bestellungen (guests.json)
+function storno(change, msg) {
+  const date = todayFile.date, me = session.github, guest = session.role === "guest", id = newId();
+  return act("Storno", async () => {
+    const res = await updateJson(guest ? "guests.json" : `days/${date}.json`, (data, unsure) => {
+      const box = guest ? (data || []).find(g => g.id === me) : data, key = guest ? "orders" : "entries", all = (box && box[key]) || [];
+      const mine = all.filter(x => guest ? x.date === date && !x.pos : x.user === me), e = mine.find(x => x.status === "open");
+      if (mine.some(x => (x.ops || []).includes(id))) return SKIP;
+      if (!e || !change(e)) { if (unsure) return SKIP; throw bizErr("Nichts zu stornieren (schon abgeschlossen oder bezahlt?)."); }
+      e.ops = [...(e.ops || []), id].slice(-30);
+      if (!e.items.length) box[key] = all.filter(x => x !== e);
+      return data;
+    }, msg + " – " + (guest ? "Gast " : "") + session.name);
+    if (guest) setGuest((res || []).find(g => g.id === me) || session.user); else setDay(date, res);
+  });
+}
 async function removeOne(article, price) {
-  const key = String(article), id = newId(), date = todayFile.date, me = session.github;
-  const it = todayFile.entries.filter(e => e.user === me).flatMap(e => e.items).find(i => i.article === key && i.price === price);
+  const key = String(article), same = i => i.article === key && i.price === price;
+  const it = todayFile.entries.filter(e => e.user === session.github).flatMap(e => e.items).find(same);
   if (!confirm("1× " + (it ? it.name : key) + " stornieren?")) return;
-  await act("Storno", async () => setDay(date, await updateJson(`days/${date}.json`, (day, unsure) => {
-    const mine = ((day && day.entries) || []).filter(x => x.user === me);
-    if (mine.some(x => (x.ops || []).includes(id))) return SKIP;
-    const e = mine.find(x => x.status === "open");
-    const ex = e && e.items.find(i => i.article === key && i.price === price);
-    if (!ex) { if (unsure) return SKIP; throw bizErr("Artikel nicht mehr vorhanden (schon abgeschlossen?)."); }
+  await storno(e => {
+    const ex = e.items.find(same);
+    if (!ex) return false;
     ex.qty -= 1;
     e.items = e.items.filter(i => i.qty > 0);
-    e.ops = [...(e.ops || []), id].slice(-30);
-    if (!e.items.length) day.entries = day.entries.filter(x => x !== e);
-    return day;
-  }, "Storno 1 Artikel – " + session.name)));
+    return true;
+  }, "Storno 1 Artikel");
 }
 async function cancelAll() {
-  const date = todayFile.date, me = session.github;
-  if (!confirm("Alle heutigen Buchungen stornieren?")) return;
-  await act("Storno", async () => setDay(date, await updateJson(`days/${date}.json`, (day, unsure) => {
-    const all = (day && day.entries) || [], rest = all.filter(x => !(x.user === me && x.status === "open"));
-    if (rest.length === all.length) { if (unsure) return SKIP; throw bizErr("Nichts zu stornieren (schon abgeschlossen?)."); }
-    day.entries = rest;
-    return day;
-  }, "Storno alles – " + session.name)));
+  if (!confirm("Alle heutigen offenen Buchungen stornieren?")) return;
+  await storno(e => { e.items = []; return true; }, "Storno alles");
 }
 
 // ----- WARENKORB: erst alles antippen, dann unten buchen -----
@@ -722,6 +728,11 @@ const openG = { sd: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
 const sundayItems = () => (config.sunday && config.sunday.items && config.sunday.items.length ? config.sunday.items : [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }]);
 const sundayOn = () => !!(config.sunday && config.sunday.active && (!config.sunday.until || Date.now() < Date.parse(config.sunday.until)));
+// Alternatives Abendessen (Kasse, bis zu 3 Möglichkeiten): ersetzt bis Schichtende 08:00 die Abendessen-Kachel
+const dinnerOn = () => !!(config.dinner && config.dinner.active && (config.dinner.items || []).length && Date.now() < Date.parse(config.dinner.until));
+const dinnerItems = () => (dinnerOn() ? config.dinner.items : []);
+const isAbend = m => m.id === "abendessen" || /abend/i.test(m.name || "");
+const mealList = () => (dinnerOn() ? config.meals.filter(m => !isAbend(m)) : config.meals);
 const rollPrice = r => r.price ?? config.breakfast.price;
 function cartItems() {
   const items = [];
@@ -730,7 +741,8 @@ function cartItems() {
     const [kind, id] = [key.slice(0, 1), key.slice(2)];
     if (kind === "r") { const r = config.rolls.find(x => x.id === id); if (r && !r.hidden) items.push({ article: r.id, name: r.name, price: rollPrice(r), qty, countOnly: true }); }
     else if (kind === "b") { const r = sundayItems().find(x => x.id === id); if (r && sundayOn()) items.push({ article: "b-" + r.id, name: r.name, price: r.price, qty, countOnly: true }); }
-    else if (kind === "m") { const m = config.meals.find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty, once: true }); }
+    else if (kind === "a") { const a = dinnerItems().find(x => x.id === id); if (a) items.push({ article: "a-" + a.id, name: a.name, price: a.price, qty, once: true, dinner: true }); }
+    else if (kind === "m") { const m = mealList().find(x => x.id === id); if (m && !m.hidden) items.push({ article: m.id, name: m.name, price: m.price, qty, once: true }); }
     else if (kind === "s" || kind === "d") { const a = (kind === "s" ? config.snacks : config.drinks).find(x => x.id === id); if (a && !a.hidden) items.push({ article: a.id, name: a.name, price: a.price, qty }); }
     else if (kind === "x") { const v = parseFloat(id); items.push({ article: "extra-" + Math.round(v * 100), name: eur(v), price: v, qty }); }
   }
@@ -738,7 +750,7 @@ function cartItems() {
 }
 const cartTotal = () => Math.round(cartItems().reduce((a, i) => a + i.price * i.qty, 0) * 100) / 100;
 function cartAdd(key) {
-  if (key.startsWith("m:") || key.startsWith("b:")) { if (cart[key]) delete cart[key]; else cart[key] = 1; }  // Einfachwahl: Antippen wählt an/ab
+  if (/^[mab]:/.test(key)) { if (cart[key]) delete cart[key]; else cart[key] = 1; }  // Einfachwahl: Antippen wählt an/ab
   else cart[key] = (cart[key] || 0) + 1;
   renderEintragen();
 }
@@ -781,6 +793,37 @@ async function bookCart() {
   booking = false;
   if (msg) alert(msg);
   if (session) render();
+}
+
+// ----- AN DIE KASSE ZAHLEN: Mitarbeiter sofort vom Guthaben (Protokoll in credits.json, kind "pay"),
+// NFS-Schüler / Dauergast als Posten in der offenen Bestellung (Artikel "pay-…") -----
+let payDraft = { a: "", t: "" };
+async function payKasse() {
+  if (booking) return;
+  const amount = r2(parseFloat(payDraft.a.replace(",", "."))), text = payDraft.t.trim().replace(/\s+/g, " ");
+  if (!(amount > 0)) return alert("Bitte gültigen Betrag eingeben.");
+  if (!text) return alert("Bitte einen Betreff eingeben (z.B. Joghurt).");
+  const guest = session.role === "guest", rest = guest ? 0 : r2((session.user.balance || 0) - amount), id = newId(), draft = payDraft;
+  if (!confirm(`${text}: ${eur(amount)} ` + (guest ? "zu deinem offenen Betrag dazurechnen?" : `an die Kasse zahlen?\nNeues Guthaben: ${eur(rest)}` + (rest < 0 ? "\nACHTUNG: Dein Konto geht ins Minus." : "")))) return;
+  const at = new Date().toISOString(), msg = `An Kasse ${eur(amount)} (${text}) – ` + (guest ? "Gast " : "") + session.name;
+  booking = true;
+  payDraft = { a: "", t: "" };
+  let ok = false;
+  try {
+    if (!guest) ok = await moveMoney({ id, user: session.github, name: session.name, text, kind: "pay", amount: -amount, by: session.name, at, seenAt: at }, msg, "An die Kasse bezahlt");
+    else {
+      const res = await commitOp({ id, kind: "gast", date: dayStr(), user: session.github, name: session.name, items: [{ article: "pay-" + id, name: text, price: amount, qty: 1 }], at, msg });
+      setGuest((res || []).find(g => g.id === session.github) || session.user);
+      ok = true;
+    }
+  } catch (e) {
+    alert(e.unsure ? "Die Verbindung ist abgebrochen. Ob gebucht wurde, prüft die App automatisch und holt es sonst nach.\nBitte NICHT nochmal eingeben." : e.biz ? e.message : "Nicht gebucht: " + e.message + "\nBitte nochmal versuchen.");
+  }
+  booking = false;
+  if (!ok && !obAll().some(o => o.id === id)) payDraft = draft;   // sicher nicht gebucht: Eingabe behalten
+  if (!session) return;
+  render();
+  if (ok && guest) showNotice("An die Kasse gemeldet", `${esc(text)}: <b>${eur(amount)}</b><br>Noch zu bezahlen: <b>${eur(gOpenSum(session.user))}</b>`);
 }
 
 // ===== BRÖTCHEN-ÜBERSICHT =====
@@ -941,12 +984,13 @@ const logCredits = recs => updateJsonRaw("credits.json", list => {
   list.push(...add);
   return list;
 }, "Protokoll: " + recs.map(r => r.text + " " + r.name).join(", "), CFG.dataRepo);
-const crText = c => c.kind === "topup" ? "Aufladung" : c.kind === "payout" ? "Abzug" : "Gutschrift: " + c.text;
+const isPay = c => c.kind === "pay";   // Zahlung an die Kasse
+const crText = c => isPay(c) ? "An Kasse: " + c.text : c.kind === "topup" ? "Aufladung" : c.kind === "payout" ? "Abzug" : "Gutschrift: " + c.text;
 const crAmt = c => (c.amount < 0 ? "−" : "+") + eur(Math.abs(c.amount));
 // Aufladeverlauf des eigenen Kontos (Tipp auf das Guthaben)
 async function showTopupHistory() {
   let list = [];
-  try { list = (await loadCredits()).filter(c => c.user === session.github).reverse(); } catch (e) { return alert("Verlauf konnte nicht geladen werden: " + e.message); }
+  try { list = (await loadCredits()).filter(c => c.user === session.github && !isPay(c)).reverse(); } catch (e) { return alert("Verlauf konnte nicht geladen werden: " + e.message); }
   const fmt = iso => { const d = new Date(iso); return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" }) + " " + d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); };
   const body = list.length ? `<div style="max-height:50vh;overflow:auto;text-align:left">${list.slice(0, 40).map(c => `<div class="row"><span class="l">${esc(crText(c))}<small>${fmt(c.at)}${c.by ? " · " + esc(c.by) : ""}</small></span><b class="${c.amount < 0 ? "neg" : "pos"}">${crAmt(c)}</b></div>`).join("")}</div>` : "Noch keine Aufladungen oder Gutschriften.";
   showNotice("Aufladeverlauf", body);
@@ -1289,8 +1333,10 @@ const chip = s => `<span class="chip ${s}">${statusLabel(s)}</span>`;
 const itemRows = e => (e.items || []).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name || i.article)}</span><b>${eur(i.price * i.qty)}</b></div>`).join("");
 const loading = t => `<div class="card mut">${t}</div>`;
 
+// Umschalter über „Anmelden“: zwischen Mitarbeiter- und Gast-Anmeldung wechseln
+const loginSeg = g => `<div class="seg"><button class="${g ? "" : "on"}" onclick="guestMode=false;renderLogin()">Mitarbeiter</button><button class="${g ? "on" : ""}" onclick="guestMode=true;renderLogin()">Gast</button></div>`;
 function renderLogin() {
-  if (guestMode || (guestToken() && !storedToken())) return renderGuest();
+  if (guestMode ?? (guestToken() && !storedToken())) return renderGuest();
   document.querySelector("#app").innerHTML = `
     <div class="login">
       <img class="logo" src="wappen.png" alt="Feuerwache 10">
@@ -1300,8 +1346,8 @@ function renderLogin() {
       <input id="login-pin" placeholder="PIN" aria-label="PIN" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password">
       ${storedToken() ? "" : `<input id="login-token" type="password" placeholder="Token" aria-label="Token" autocomplete="off">
       <button onclick="scanQr()">${ico("camera")} Token per QR-Code scannen</button>`}
+      ${loginSeg(false)}
       <button class="primary" onclick="login()">Anmelden</button>
-      ${guestToken() ? `<button onclick="guestMode=true;renderGuest()">Als Gast anmelden</button>` : ""}
       <p class="mut" style="margin-top:18px;text-align:center">${storedToken() ? 'Token ist auf diesem Gerät gespeichert. <a href="#" onclick="forgetToken();return false" style="color:var(--mut)">Token entfernen</a>' : "Token und Anmeldung bleiben auf diesem Gerät gespeichert, bis du dich abmeldest."}</p>
       <div class="ver">Version ${VERSION}</div>
     </div>`;
@@ -1320,9 +1366,9 @@ function renderGuest() {
       <input id="g-name" placeholder="Name" aria-label="Name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <div id="g-ext" hidden><input id="g-pin" placeholder="PIN (4 Ziffern)" aria-label="PIN" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <div class="mut" style="margin-top:8px">Beim ersten Mal denkst du dir die PIN selbst aus. Danach meldest du dich immer mit Name und PIN an.</div></div>
+      ${loginSeg(true)}
       <button class="primary" onclick="guestLogin()">Anmelden</button>`
-      : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>`}
-      ${storedToken() ? `<button onclick="guestMode=false;renderLogin()">Zur Mitarbeiter-Anmeldung</button>` : ""}
+      : `<div class="card warnbox" style="margin-top:18px">Kein Gast-Zugang auf diesem Gerät. Bitte den Gast-QR-Code beim Kassierer mit der Handykamera scannen.</div>${loginSeg(true)}`}
       <div class="ver">Version ${VERSION}</div>
     </div>`;
 }
@@ -1515,7 +1561,7 @@ function render() {
   if (todayFile.date !== dayStr()) { todayFile = { date: dayStr(), entries: [] }; lastLoad = lastFull = 0; setTimeout(tick, 0); }   // neuer Dienst: alten Stand nicht mehr anzeigen
   lastPopupCheck = 0;
   const isGuest = session.role === "guest", ext = extMe();
-  if (isGuest && activeTab !== "historie" && !(ext && activeTab === "konto")) activeTab = "eintragen";
+  if (isGuest && activeTab !== "broetchen" && !(ext && ["historie", "konto"].includes(activeTab))) activeTab = "eintragen";
 
   const tabs = [
     ["eintragen", "Eintragen", "plus"],
@@ -1527,7 +1573,7 @@ function render() {
   if (session.role === "admin" || session.role === "kassenwart") tabs.push(["statistik", "Statistik", "chart"]);
   if (session.role === "admin") tabs.push(["admin", "Admin", "tools"]);
 
-  if (isGuest) tabs.splice(0, tabs.length, ["eintragen", "Eintragen", "plus"], ["historie", "Historie", "history"], ...(ext ? [["konto", "Konto", "euro"]] : []));
+  if (isGuest) tabs.length = ext ? 4 : 2;   // Gast: Eintragen und Übersicht; NFS-Schüler und Dauergast zusätzlich Historie und Konto
   window._tabs = tabs.map(t => t[0]);
   window._dir = window._dir || 0;
   document.querySelector("#app").innerHTML = `
@@ -1566,7 +1612,7 @@ function updateBadge() {
 }
 
 // ----- AUTOMATISCH AKTUELL: alle 60 s (Kasse und Gast mit offenem Betrag alle 15 s) und komplett beim Zurückkehren in die App -----
-let ticking = false;
+let ticking = false, stale = false;   // stale: Neues geladen, Anzeige folgt nach dem Tippen bzw. Schließen der Meldung
 const stateSnap = () => JSON.stringify([config, todayFile, openDays, session.role === "guest" ? session.user : [session.user.balance, session.role, session.name, myPendingInv(), declinedList(), guests, backupProblem()], obWait().length]);
 async function tick(force) {
   if (ticking || document.hidden || !session || !session.github || !session.user || !todayFile || session.mustChangePin || busyN || booking || responding || pressT) return;
@@ -1579,7 +1625,10 @@ async function tick(force) {
     else await loadLight();
     if (session === s && !busyN && !booking && !responding && !pressT) {
       if (activeTab === "kasse") updateKasse();
-      else if (before !== stateSnap() && !modalOpen() && (guest || ["eintragen", "broetchen"].includes(activeTab))) render();
+      else {
+        stale = stale || before !== stateSnap();
+        if (stale && !modalOpen() && !document.querySelector("#main input:focus") && (guest || ["eintragen", "broetchen"].includes(activeTab))) { stale = false; render(); }
+      }
       updateBadge();
       checkPopups();
       checkUpdate();
@@ -1600,7 +1649,7 @@ async function checkUpdate() {
   lastUpd = Date.now();
   try {
     const m = /app\.js\?v=([\w.-]+)/.exec(await (await fetch("index.html", { cache: "no-cache" })).text());
-    if (!m || m[1] === VERSION || sessionStorage.getItem("kasse_upd") === m[1] || activeTab !== "eintragen" || Object.keys(cart).length || modalOpen()) return;
+    if (!m || m[1] === VERSION || sessionStorage.getItem("kasse_upd") === m[1] || activeTab !== "eintragen" || Object.keys(cart).length || payDraft.a || payDraft.t || modalOpen()) return;
     sessionStorage.setItem("kasse_upd", m[1]);
     location.reload();
   } catch (e) {}
@@ -1643,12 +1692,13 @@ function renderEintragen() {
   const tile0 = (key, title, price, hid) => {
     const n = cart[key] || 0;
     if (hid) return `<button class="opt hid" disabled><b>${title}</b><small>${price}</small></button>`;
-    if (key.startsWith("m:")) {
-      if (done.has(key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
+    if (/^[ma]:/.test(key)) {
+      if (done.has((key[0] === "a" ? "a-" : "") + key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
       return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
     }
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${key.startsWith("b:") ? "✔" : n}</span>` : ""}</button>`;
   };
+  const cols = l => `style="grid-template-columns:repeat(${Math.max(1, Math.min(3, l.length))},minmax(0,1fr))"`;
   const sdGroup = () => {
     const sn = config.snacks || [], dr = config.drinks || [];
     if (!sn.length && !dr.length) return "";
@@ -1664,9 +1714,14 @@ function renderEintragen() {
     <div class="card">
       <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
+    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
+    ${session.role === "guest" && !extMe() ? "" : `<details class="card ud" ${openG.pay ? "open" : ""} ontoggle="openG.pay=this.open"><summary class="ctr"><span class="un">An die Kasse zahlen</span></summary>
+      <div class="mut">Etwas aus der Kasse gekauft, z.B. einen Joghurt? ${extMe() ? "Der Betrag kommt zu deinem offenen Betrag dazu." : "Der Betrag wird sofort von deinem Guthaben abgebucht."}</div>
+      <div class="eig payin"><input id="pk-amt" type="text" inputmode="numeric" placeholder="0,00 €" aria-label="Betrag in Euro" value="${esc(payDraft.a)}" oninput="fmtMoney(this);payDraft.a=this.value"><input id="pk-txt" placeholder="Betreff" aria-label="Betreff" maxlength="40" autocomplete="off" value="${esc(payDraft.t)}" oninput="payDraft.t=this.value"></div>
+      <button class="primary" onclick="payKasse()">An Kasse senden</button>
+    </details>`}
     <div class="mut" style="text-align:center;margin:0 0 8px">lange drücken = löschen${Object.keys(cart).length ? ` · <u onclick="cartClear()" style="cursor:pointer">Auswahl leeren</u>` : ""}</div>
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
@@ -1679,16 +1734,22 @@ function renderEintragen() {
 function dayOverview() {
   const rolls = {};
   const people = [];
+  const dinners = {};   // alternatives Abendessen je Möglichkeit
   let mittag = 0, abend = 0, brot = 0;
   for (const e of [...(todayFile.entries || []), ...(session.role === "guest" ? [] : guestTodayEntries())]) {
     if (e.status === "declined" || e.pos) continue;
-    const p = { name: e.name || e.user, rolls: [], mittag: 0, abend: 0, other: 0, total: sum(e) };
+    const p = { name: e.name || e.user, rolls: [], dinners: [], mittag: 0, abend: 0, other: 0, total: sum(e) };
     for (const i of e.items) {
       if (i.countOnly) {
         const n = i.name || i.article;
         rolls[n] = (rolls[n] || 0) + i.qty;
         for (let k = 0; k < i.qty; k++) p.rolls.push(n);
         brot += i.qty;
+      } else if (String(i.article).startsWith("pay-")) {
+        p.other += i.price * i.qty;   // Zahlung an die Kasse, egal wie der Betreff heißt
+      } else if (i.dinner) {
+        dinners[i.name] = (dinners[i.name] || 0) + i.qty;
+        for (let k = 0; k < i.qty; k++) p.dinners.push(i.name);
       } else if (i.article === "mittagessen" || /mittag/i.test(i.name || "")) {
         p.mittag += i.qty;
         mittag += i.qty;
@@ -1699,17 +1760,21 @@ function dayOverview() {
         p.other += (i.price || 0) * i.qty;   // Kaffee, Snacks, Getränke, Beträge …
       }
     }
-    const key = e.user || p.name;
+    const key = String(e.user || p.name).replace(/^gast-/, "");   // schon kassierte und neue Bestellung desselben Gastes zusammen
     const ex = people.find(q => q._k === key);
-    if (ex) { ex.rolls.push(...p.rolls); ex.mittag += p.mittag; ex.abend += p.abend; ex.other += p.other; ex.total += p.total; }
+    if (ex) { ex.rolls.push(...p.rolls); ex.dinners.push(...p.dinners); ex.mittag += p.mittag; ex.abend += p.abend; ex.other += p.other; ex.total += p.total; }
     else { p._k = key; people.push(p); }
   }
   people.sort((a, b) => a.name.localeCompare(b.name, "de"));
-  return { rolls, people, mittag, abend, brot };
+  return { rolls, people, mittag, abend, brot, dinners };
 }
 
 function renderBroetchen() {
-  const { rolls, people, mittag, abend, brot } = dayOverview();
+  if (session.role === "guest") {   // Gäste sehen nur die eigene Bestellung, nicht die Dienstgruppe
+    document.querySelector("#main").innerHTML = `<h2>Übersicht heute</h2><h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}`;
+    return;
+  }
+  const { rolls, people, mittag, abend, dinners } = dayOverview();
   const [y, m, d] = dayStr().split("-");
   const names = (sundayOn() ? sundayItems() : config.rolls).map(r => r.name);
   Object.keys(rolls).forEach(n => { if (!names.includes(n)) names.push(n); });
@@ -1717,27 +1782,33 @@ function renderBroetchen() {
   const lbl = n => /baguette/i.test(n) ? n : (/es\s+Brötchen\s*$/i.test(n) ? n : n.replace(/\s*Brötchen\s*$/i, "brötchen"));
   const full = n => /baguette/i.test(n) ? n : short(n) + " Brötchen";
   const cnt = (p, n) => p.rolls.filter(x => x === n).length;
+  const dn = [...new Set([...dinnerItems().map(x => x.name), ...Object.keys(dinners)])];   // alternatives Abendessen: je Möglichkeit eine Spalte
+  const oneAb = !dn.length || abend > 0;   // normales Abendessen, bei Alternativen nur wenn vorher schon gebucht
+  const rr = l => `<div class="rr">${l.map(([t, n]) => `<div><span>${esc(t)}</span><b>${n}</b></div>`).join("")}</div>`;
+  const x = n => n ? (n > 1 ? n + "×" : "✕") : "";
   document.querySelector("#main").innerHTML = `
     <h2>Übersicht heute</h2>
-    ${session.role === "guest" ? "" : `<h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}${oldEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>`}
-    <div class="ov3">
-      <div class="box"><div class="rr">${names.map(n => `<div><span>${esc(lbl(n))}</span><b>${rolls[n] || 0}</b></div>`).join("")}</div></div>
+    <h3 style="margin:4px 0 10px">Meine Bestellung</h3>${myEntriesHtml()}${oldEntriesHtml()}<h3 style="margin:18px 0 10px">Dienstgruppe</h3>
+    <div class="ov3 ${dn.length ? "alt" : ""}">
+      <div class="box">${rr(names.map(n => [lbl(n), rolls[n] || 0]))}</div>
       <div class="box"><div class="n">${mittag}<small>Mittagessen</small></div></div>
-      <div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>
+      ${dn.length ? `<div class="box din"><small>Abendessen</small>${rr([...dn.map(n => [n, dinners[n] || 0]), ...(abend ? [["Abendessen normal", abend]] : [])])}</div>`
+      : `<div class="box"><div class="n">${abend}<small>Abendessen</small></div></div>`}
     </div>
     <div class="card"><table class="tbl ov-t">
-      <tr><th class="nm"></th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th><th class="c"><span class="v">Abend</span></th></tr>
-      ${people.map(p => `<tr${p._k === session.github ? ' class="me"' : ""}><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${p.mittag ? (p.mittag > 1 ? p.mittag + "×" : "✕") : ""}</td><td class="c">${p.abend ? (p.abend > 1 ? p.abend + "×" : "✕") : ""}</td></tr>`).join("") || `<tr><td colspan="${names.length + 3}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
+      <tr><th class="nm">${people.length ? `<span class="ppl"><b>${people.length}</b>${people.length === 1 ? "Person" : "Personen"}</span>` : ""}</th>${names.map(n => `<th class="c"><span class="v">${esc(short(n))}</span></th>`).join("")}<th class="c mt"><span class="v">Mittag</span></th>${dn.map(n => `<th class="c"><span class="v">${esc(n)}</span></th>`).join("")}${oneAb ? `<th class="c"><span class="v">Abend</span></th>` : ""}</tr>
+      ${people.map(p => `<tr${p._k === session.github ? ' class="me"' : ""}><td class="nm">${esc(p.name).replace(/([_-])/g, "$1<wbr>")}</td>${names.map(n => `<td class="c">${cnt(p, n) || ""}</td>`).join("")}<td class="c mt">${x(p.mittag)}</td>${dn.map(n => `<td class="c">${x(p.dinners.filter(q => q === n).length)}</td>`).join("")}${oneAb ? `<td class="c">${x(p.abend)}</td>` : ""}</tr>`).join("") || `<tr><td colspan="${names.length + 2 + dn.length + (oneAb ? 1 : 0)}" class="mut" style="text-align:center">Noch keine Einträge</td></tr>`}
     </table></div>
     <button class="primary" onclick="shareList()">Liste teilen / kopieren</button>`;
 }
 
 async function shareList() {
-  const { rolls, people, mittag, brot } = dayOverview();
+  const { rolls, people, mittag, brot, dinners } = dayOverview();
   const [y, m, d] = dayStr().split("-");
   const text = `Essensliste FRW 10/1 – ${d}.${m}.${y.slice(2)}\n\nBrötchen:\n` +
     Object.entries(rolls).map(([n, q]) => `${n}: ${q}`).join("\n") + `\nGesamt: ${brot}\n\n` +
-    `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "");
+    `Mittagessen: ${mittag}` + (mittag ? " (" + people.filter(p => p.mittag).map(p => p.name).join(", ") + ")" : "") +
+    (Object.keys(dinners).length ? "\n\nAbendessen:\n" + Object.entries(dinners).map(([n, q]) => `${n}: ${q} (${people.filter(p => p.dinners.includes(n)).map(p => p.name).join(", ")})`).join("\n") : "");
   try {
     if (navigator.share) await navigator.share({ text });
     else { await navigator.clipboard.writeText(text); alert("Liste kopiert."); }
@@ -2126,6 +2197,7 @@ function liveHtml() {
     ...gRows,
     ...(todayFile.entries || []).filter(e => e.guest).map(e => ({ guest: true, name: e.name, text: "", amount: sum(e), status: e.status })),   // schon kassierte Gäste
     ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
+    ...creditList.filter(c => isPay(c) && shiftOf(c.at) === today).map(c => ({ name: c.name, text: crText(c), amount: -c.amount, status: "approved" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
   if (!rows.length) return `<div class="mut">Heute noch keine Buchungen.</div>`;
@@ -2278,8 +2350,8 @@ async function settleGuest(id) {
         if (!x) throw bizErr("Gast nicht mehr vorhanden.");
         if ((x.orders || []).some(o => o.paidAt === now)) return SKIP;   // eigener Versuch wurde schon gespeichert
         const open = gOpenOrders(x);
-        if (!open.length) throw bizErr(gName(g) + " wurde gerade schon von jemand anderem kassiert.");
-        if (gOpenSum(x) !== total || open.some(o => !was.includes(key(o)))) throw bizErr(gName(g) + " hat gerade nachbestellt: jetzt " + eur(gOpenSum(x)) + " statt " + eur(total) + ". Es wurde noch nichts verbucht, bitte neu kassieren.");
+        if (!open.length) throw bizErr(gName(g) + " hat nichts mehr offen: gerade storniert oder schon von jemand anderem kassiert.");
+        if (gOpenSum(x) !== total || open.some(o => !was.includes(key(o)))) throw bizErr(gName(g) + " hat gerade nachbestellt oder storniert: jetzt " + eur(gOpenSum(x)) + " statt " + eur(total) + ". Es wurde noch nichts verbucht, bitte neu kassieren.");
         open.forEach(o => { o.status = "paid"; o.paidAt = now; o.paidBy = session.name; o.logged = false; });
         return list;
       }, "Gast bar bezahlt: " + gName(g) + " " + eur(total), CFG.guestRepo) || guests;
@@ -2335,20 +2407,27 @@ async function saveGuestTok() {
 }
 // Alternatives Frühstück: genau eine Variante gleichzeitig (Baguette, Rührei oder Freitext); bis Schichtende 08:00
 const ALT = { baguette: { label: "Knoblauch-/Kräuterbaguette", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rühreier", items: () => [{ id: "ruehrei", name: "Rühreier", price: 2 }] }, free: { label: "Eigene Auswahl (bis 3)" } };
+// Eigene Auswahl: bis zu 3 Zeilen mit Name und Preis, für Frühstück (alt-…) und Abendessen (din-…)
+const altInputs = (pre, label, vals) => [0, 1, 2].map(k => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-n${k}" placeholder="${label} ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${vals[k] ? esc(vals[k].name) : ""}"><input id="${pre}-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${vals[k] ? String(vals[k].price).replace(".", ",") : ""}"></div>`).join("");
+function altRead(pre, idPre, what) {
+  const items = [];
+  for (let k = 0; k < 3; k++) {
+    const name = ($(`#${pre}-n${k}`).value || "").trim(), raw = ($(`#${pre}-p${k}`).value || "").trim();
+    if (!name && !raw) continue;
+    const price = parseFloat(raw.replace(",", "."));
+    if (!name || !(price >= 0 && price <= 50)) return void alert("Zeile " + (k + 1) + ": bitte Name und Preis (in €) eingeben.");
+    items.push({ id: idPre + (k + 1) + "-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 });
+  }
+  if (!items.length) return void alert(`Bitte mindestens ${what} mit Preis eintragen.`);
+  return items;
+}
 const altMode = () => (sundayOn() ? (config.sunday.mode || "baguette") : null);
 async function setAlt(mode) {
   const cur = altMode(), on = mode !== cur;
   let items = null;
   if (on && mode === "free") {
-    items = [];
-    for (let k = 0; k < 3; k++) {
-      const name = ($("#alt-n" + k).value || "").trim(), raw = ($("#alt-p" + k).value || "").trim();
-      if (!name && !raw) continue;
-      const price = parseFloat(raw.replace(",", "."));
-      if (!name || !(price >= 0 && price <= 50)) { alert("Zeile " + (k + 1) + ": bitte Name und Preis (in €) eingeben."); return; }
-      items.push({ id: "frei" + (k + 1) + "-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 });
-    }
-    if (!items.length) { alert("Bitte mindestens ein Frühstück mit Preis eintragen."); return; }
+    items = altRead("alt", "frei", "ein Frühstück");
+    if (!items) return;
   } else if (on) items = ALT[mode].items();
   try {
     await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
@@ -2358,11 +2437,23 @@ async function setAlt(mode) {
     render();
   } catch (e) { alert("Fehler: " + e.message); }
 }
+async function setDinner() {
+  const on = !dinnerOn(), items = on ? altRead("din", "ab", "ein Abendessen") : null;
+  if (on && !items) return;
+  if (on && new Set(items.map(i => i.name.toLowerCase())).size < items.length) return alert("Bitte jede Möglichkeit nur einmal eintragen.");
+  try {
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.dinner = on ? { active: true, until: new Date(shiftInfoAt(Date.now()).end).toISOString(), items } : { active: false }; return c; }, "Alternatives Abendessen " + (on ? "an" : "aus") + " – " + session.name);
+    cart = {};
+    await loadData();
+    try { await syncGuestConfig(); } catch (e) {}
+    render();
+  } catch (e) { alert("Fehler: " + e.message); }
+}
+const dinnerCard = () => `<details class="card ud" ${openG.din ? "open" : ""} ontoggle="openG.din=this.open"><summary>${si("food")}<span class="un">Alternatives Abendessen</span></summary><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>Eigene Auswahl (bis 3)</b></span><button class="sm ${dinnerOn() ? "bad" : "ok"}" onclick="setDinner()">${dinnerOn() ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 3 Möglichkeiten mit Preis. Eingeschaltet ersetzen sie „Abendessen“ auf der Startseite, bis zum Dienstende um 08:00.</div>${altInputs("din", "Abendessen", dinnerItems())}</details>`;
 const altCard = () => {
   const cur = altMode(), it = sundayItems();
   const row = (m, lbl) => `<div class="row"><span class="l" style="text-align:left"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
-  const fv = k => cur === "free" && it[k] ? it[k] : null;
-  const inputs = [0, 1, 2].map(k => `<div style="display:flex;gap:8px;margin:6px 0"><input id="alt-n${k}" placeholder="Frühstück ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${fv(k) ? esc(fv(k).name) : ""}"><input id="alt-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${fv(k) ? String(fv(k).price).replace(".", ",") : ""}"></div>`).join("");
+  const inputs = altInputs("alt", "Frühstück", cur === "free" ? it : []);
   return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 3 Möglichkeiten mit Preis, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
 };
 async function renderKasse() {
@@ -2381,6 +2472,7 @@ async function renderKasse() {
     <div class="card"><h3>${si("paid")}Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
     ${altCard()}
+    ${dinnerCard()}
     <div id="ext-box"></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
@@ -2430,7 +2522,7 @@ async function renderKasse() {
   for (const k in boxHtml) delete boxHtml[k];
   updateKasse();
   cfgInit(); cfgRefresh();
-  const cr = creditList.filter(x => x.kind !== "topup" && x.kind !== "payout").slice(-5).reverse(), tp = creditList.filter(x => x.kind === "topup" || x.kind === "payout").slice(-5).reverse();
+  const cr = creditList.filter(x => x.kind !== "topup" && x.kind !== "payout" && !isPay(x)).slice(-5).reverse(), tp = creditList.filter(x => x.kind === "topup" || x.kind === "payout").slice(-5).reverse();
   const day = iso => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
   if (cr.length) $("#cr-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Gutschriften</b></div>` + cr.map(x => `<div class="row one"><b class="n">${esc(x.name)}</b><small class="t">${esc(x.text)} · ${day(x.at)}</small><b>${eur(x.amount)}</b></div>`).join("");
   if (tp.length) $("#tu-list").innerHTML = `<div class="mut" style="margin:16px 0 4px;text-align:center"><b>Letzte Aufladungen und Abzüge</b></div>` + tp.map(x => `<div class="row one tu"><b class="n">${esc(x.name)}</b><small class="t" style="text-align:center">${day(x.at)}</small><b class="${x.amount < 0 ? "neg" : "pos"}">${crAmt(x)}</b></div>`).join("");

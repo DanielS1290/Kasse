@@ -615,3 +615,19 @@ main:has(>#push-box)>div[id]:empty{display:none}
 .b-head small{display:block;font-size:14px;line-height:1.24;color:inherit}
 .bon .b-head h3{text-align:center;margin:9px 0 3px;letter-spacing:.03em}
 .tokst{font-weight:700;text-align:center;margin:12px 0 4px}
+
+/* ----- 26.12.26-3: Anmeldung, alternatives Abendessen, Zahlung an die Kasse ----- */
+select{padding-left:44px}   /* gleicher Platz links wie rechts für den Pfeil, damit der Text mittig steht */
+.login .seg{margin:18px 0 0}
+.payin{margin:12px 0 4px}
+.payin input{padding:14px;font-size:16px;min-width:0}
+.payin input:first-child{flex:0 0 104px}
+.payin input:last-child{flex:1}
+.ov3.alt{grid-template-columns:2fr 1fr}
+.ov3 .box.din{grid-column:1/-1;min-height:0;align-items:stretch;padding:12px 16px}
+.ov3 .box.din>small{font-size:11px;color:var(--mut);text-align:center;margin-bottom:6px}
+.ov3 .box.din .rr span{font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.ov-t th .v{max-height:120px;overflow:hidden;text-overflow:ellipsis}
+.ov-t th.nm{vertical-align:bottom}
+.ov-t .ppl{display:inline-block;color:var(--mut);font-size:12px;font-weight:500;text-align:center}
+.ov-t .ppl b{display:block;color:#fff;font-size:26px;font-weight:800;line-height:1.1}
