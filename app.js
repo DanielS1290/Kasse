@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-1";
+const VERSION = "26.12.26-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1662,7 +1662,7 @@ function renderEintragen() {
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
-      <div class="grid3" ${sundayOn() ? 'style="grid-template-columns:1fr 1fr"' : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
+      <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
     <div class="card"><div class="grid3">${config.meals.map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div></div>
     ${sdGroup()}
@@ -2334,17 +2334,21 @@ async function saveGuestTok() {
   render();
 }
 // Alternatives Frühstück: genau eine Variante gleichzeitig (Baguette, Rührei oder Freitext); bis Schichtende 08:00
-const ALT = { baguette: { label: "Baguette-Frühstück", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rührei-Frühstück", items: () => [{ id: "ruehrei", name: "Rührei-Frühstück", price: 2 }] }, free: { label: "Anderes Frühstück …" } };
+const ALT = { baguette: { label: "Knoblauch-/Kräuterbaguette", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rühreier", items: () => [{ id: "ruehrei", name: "Rühreier", price: 2 }] }, free: { label: "Eigene Auswahl (bis 3)" } };
 const altMode = () => (sundayOn() ? (config.sunday.mode || "baguette") : null);
 async function setAlt(mode) {
   const cur = altMode(), on = mode !== cur;
   let items = null;
   if (on && mode === "free") {
-    const name = (prompt("Name des Frühstücks (z. B. Pfannkuchen):") || "").trim();
-    if (!name) return;
-    const price = parseFloat((prompt("Preis in € pro Portion:", "2") || "").replace(",", "."));
-    if (!(price >= 0 && price <= 50)) { alert("Bitte einen gültigen Preis eingeben."); return; }
-    items = [{ id: "frei-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 }];
+    items = [];
+    for (let k = 0; k < 3; k++) {
+      const name = ($("#alt-n" + k).value || "").trim(), raw = ($("#alt-p" + k).value || "").trim();
+      if (!name && !raw) continue;
+      const price = parseFloat(raw.replace(",", "."));
+      if (!name || !(price >= 0 && price <= 50)) { alert("Zeile " + (k + 1) + ": bitte Name und Preis (in €) eingeben."); return; }
+      items.push({ id: "frei" + (k + 1) + "-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 });
+    }
+    if (!items.length) { alert("Bitte mindestens ein Frühstück mit Preis eintragen."); return; }
   } else if (on) items = ALT[mode].items();
   try {
     await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
@@ -2356,9 +2360,10 @@ async function setAlt(mode) {
 }
 const altCard = () => {
   const cur = altMode(), it = sundayItems();
-  const row = (m, lbl) => `<div class="row"><span class="l"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
-  const lbl = { baguette: ALT.baguette.label, ruehrei: ALT.ruehrei.label, free: cur === "free" ? esc(it[0].name) + " · " + eur(it[0].price) : ALT.free.label };
-  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück${cur ? " (an)" : ""}</span></summary>${row("baguette", lbl.baguette)}${row("ruehrei", lbl.ruehrei)}${row("free", lbl.free)}</details>`;
+  const row = (m, lbl) => `<div class="row"><span class="l" style="text-align:left"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
+  const fv = k => cur === "free" && it[k] ? it[k] : null;
+  const inputs = [0, 1, 2].map(k => `<div style="display:flex;gap:8px;margin:6px 0"><input id="alt-n${k}" placeholder="Frühstück ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${fv(k) ? esc(fv(k).name) : ""}"><input id="alt-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${fv(k) ? String(fv(k).price).replace(".", ",") : ""}"></div>`).join("");
+  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 3 Möglichkeiten mit Preis, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
 };
 async function renderKasse() {
   const main = document.querySelector("#main");
