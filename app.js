@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.25-13";
+const VERSION = "26.12.26-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -2333,16 +2333,33 @@ async function saveGuestTok() {
   alert(t ? "Gast-Token gespeichert." : "Gast-Token entfernt.");
   render();
 }
-async function toggleSunday() {
-  const on = !sundayOn();
+// Alternatives Frühstück: genau eine Variante gleichzeitig (Baguette, Rührei oder Freitext); bis Schichtende 08:00
+const ALT = { baguette: { label: "Baguette-Frühstück", items: () => [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }] }, ruehrei: { label: "Rührei-Frühstück", items: () => [{ id: "ruehrei", name: "Rührei-Frühstück", price: 2 }] }, free: { label: "Anderes Frühstück …" } };
+const altMode = () => (sundayOn() ? (config.sunday.mode || "baguette") : null);
+async function setAlt(mode) {
+  const cur = altMode(), on = mode !== cur;
+  let items = null;
+  if (on && mode === "free") {
+    const name = (prompt("Name des Frühstücks (z. B. Pfannkuchen):") || "").trim();
+    if (!name) return;
+    const price = parseFloat((prompt("Preis in € pro Portion:", "2") || "").replace(",", "."));
+    if (!(price >= 0 && price <= 50)) { alert("Bitte einen gültigen Preis eingeben."); return; }
+    items = [{ id: "frei-" + (name.toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x"), name: name.slice(0, 40), price: Math.round(price * 100) / 100 }];
+  } else if (on) items = ALT[mode].items();
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (!c.sunday.items) c.sunday.items = sundayItems(); return c; }, "Knobibaguette Sonntag " + (on ? "an" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
     render();
   } catch (e) { alert("Fehler: " + e.message); }
 }
+const altCard = () => {
+  const cur = altMode(), it = sundayItems();
+  const row = (m, lbl) => `<div class="row"><span class="l"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
+  const lbl = { baguette: ALT.baguette.label, ruehrei: ALT.ruehrei.label, free: cur === "free" ? esc(it[0].name) + " · " + eur(it[0].price) : ALT.free.label };
+  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück${cur ? " (an)" : ""}</span></summary>${row("baguette", lbl.baguette)}${row("ruehrei", lbl.ruehrei)}${row("free", lbl.free)}</details>`;
+};
 async function renderKasse() {
   const main = document.querySelector("#main");
   main.innerHTML = `<h2>Kasse</h2>${loading("Lade …")}`;
@@ -2358,8 +2375,7 @@ async function renderKasse() {
     <div id="dec-box"></div>
     <div class="card"><h3>${si("paid")}Wer hat bezahlt?</h3><div id="live-box"></div></div>
     <div id="push-box"></div>
-    <details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Knoblauchbaguette${sundayOn() ? " (an)" : ""}</span></summary>
-      <button class="${sundayOn() ? "bad" : "ok"}" style="margin:0" onclick="toggleSunday()">${sundayOn() ? "Ausschalten" : "Einschalten"}</button></details>
+    ${altCard()}
     <div id="ext-box"></div>
     <div id="guest-box"></div>
     <div id="wa-box"></div>
