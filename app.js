@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.26-4";
+const VERSION = "26.12.26-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1703,8 +1703,8 @@ function renderEintragen() {
     const sn = config.snacks || [], dr = config.drinks || [];
     if (!sn.length && !dr.length) return "";
     const n = Object.entries(cart).filter(([k]) => k.startsWith("s:") || k.startsWith("d:")).reduce((a, [, q]) => a + q, 0);
-    const part = (label, list, pre) => list.length ? `<div class="sub">${label}</div><div class="grid3">${list.map(a => tile(pre + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div>` : "";
-    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un head">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
+    const part = (label, list, pre) => list.length ? `<div class="sub head">${label}</div><div class="grid3">${list.map(a => tile(pre + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div>` : "";
+    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner"><span>Testbetrieb<small>(parallel in Papierliste eintragen)</small></span></div>
@@ -1714,7 +1714,8 @@ function renderEintragen() {
     <div class="card">
       <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub head">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
+    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub title">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
+    <div class="diet"><button onclick="dietInfo('Vegan')">Vegan</button><button onclick="dietInfo('Vegetarisch')">Vegetarisch</button></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
     ${session.role === "guest" && !extMe() ? "" : `<details class="card ud" ${openG.pay ? "open" : ""} ontoggle="openG.pay=this.open"><summary class="ctr"><span class="un">An die Kasse zahlen</span></summary>
@@ -1880,6 +1881,7 @@ function pickUser(id) {
   div.querySelectorAll(".pk").forEach(b => b.onclick = () => { document.getElementById(id).value = b.dataset.g; document.getElementById(id + "-b").textContent = b.dataset.n; div.remove(); });
   document.body.appendChild(div);
 }
+const dietInfo = what => showNotice(what, "Derzeit dauerhaft nicht verfügbar.");
 function showNotice(title, text, okJs = "") {
   const old = document.querySelector("#notice"); if (old) old.remove();
   const div = document.createElement("div");

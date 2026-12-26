@@ -635,7 +635,12 @@ select{padding-left:44px}   /* gleicher Platz links wie rechts für den Pfeil, d
 /* ----- 26.12.26-4: Überschriften, Testbetrieb, Personenzahl, Eigene Auswahl ----- */
 .testbanner>span{text-align:center;line-height:1.25}
 .testbanner small{display:block;font-size:11px;font-weight:500}
-.sub.head,details.ud>summary .un.head{font-size:14px;font-weight:700;color:#fff}
+.sub.head{font-size:14px;font-weight:700;color:#fff}
 .card .ov-t th.nm{text-align:center;vertical-align:middle}
 .ov3 .box.din>small{font-size:13px;font-weight:700;color:#fff}
 details.ud button.altx{width:auto;flex:0 0 auto;margin:0;padding:0 10px}
+
+/* ----- 26.12.26-5: Überschrift Abendessen wie die Aufklappfelder, Vegan/Vegetarisch ----- */
+.diet{display:flex;justify-content:center;gap:10px;margin:0 0 10px}
+.diet button{width:auto;margin:0;padding:8px 20px;border-radius:999px;font-size:14px}
+.sub.title{font-size:16px;font-weight:600;color:#fff}
