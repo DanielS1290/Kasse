@@ -652,3 +652,6 @@ details.ud button.altx{width:auto;flex:0 0 auto;margin:0;padding:0 10px}
 .grid3.meals.four{gap:6px}
 .grid3.meals.four .opt{padding-left:2px;padding-right:2px;min-width:0}
 .grid3.meals.four .opt b{font-size:clamp(10.5px,3vw,13.5px);letter-spacing:-.2px}
+
+/* 26.12.29-6: Sirupflasche */
+.opt img.mug.sirup{height:46px;margin-bottom:2px}
