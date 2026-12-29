@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-7";
+const VERSION = "26.12.29-10";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1716,7 +1716,7 @@ function renderEintragen() {
     if (!sn.length && !dr.length) return "";
     const n = Object.entries(cart).filter(([k]) => k.startsWith("s:") || k.startsWith("d:")).reduce((a, [, q]) => a + q, 0);
     const part = (label, list, pre) => list.length ? `<div class="sub head">${label}</div><div class="grid3">${list.map(a => tile(pre + ":" + a.id, esc(a.name), eur(a.price), a.hidden)).join("")}</div>` : "";
-    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Snacks &amp; Getränke${n ? " (" + n + ")" : ""}</span></summary>${part("Snacks", sn, "s")}${part("Getränke", dr, "d")}</details>`;
+    return `<details class="card ud" ${openG.sd ? "open" : ""} ontoggle="openG.sd=this.open"><summary class="ctr"><span class="un">Getränke &amp; Snacks${n ? " (" + n + ")" : ""}</span></summary>${part("Getränke", dr, "d")}${part("Snacks", sn, "s")}</details>`;
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner"><span>Testbetrieb<small>(parallel in Papierliste eintragen)</small></span></div>
@@ -1846,9 +1846,13 @@ function barcode(digits) {
 // o: title, sub, body, total, after (Zeilen unter der Summe), at (Zeitpunkt), by (Kassierer), foot, short (ohne Wappen, Strichcode und Fuß)
 // Treueprogramm auf dem Bon: reiner Spaß, es wird nichts gespeichert und nichts eingelöst. 10 Punkte je Euro, angezeigt wird die nächste noch nicht erreichte Prämie.
 const LOYAL = [[50, "1 x Ordnungsdienst"], [100, "1 x Mitleid vom Kassierer"], [125, "1 warmer Händedruck"], [150, "1 Brötchen vom Vortag"], [200, "1 Kaffee, bereits kalt"], [300, "1 x beim Mittagessen vordrängeln"]];
-function loyalty(total) {
+const SPRUECHE = [...LOYAL.map(l => l[1]), "1 anerkennendes Nicken vom Wachleiter", "1 Alarm pünktlich zum Essen", "1 x Spülmaschine ausräumen", "1 Krümel vom letzten Kuchen", "1 x Nachtruhe, unverbindlich", "1 x Fehlalarm um 3 Uhr", "1 Gurke vom Frühstücksteller", "1 x dem Kassierer beim Zählen zuschauen", "1 lauwarmes Lob", "1 x freie Platzwahl am Tisch"];
+function loyalty(total, at) {
   const pts = Math.max(0, Math.round(total * 10)), n = Math.floor(pts / 300) + 1;
-  const [need, prize] = LOYAL.find(l => l[0] > pts) || [300 * n, n + " x beim Mittagessen vordrängeln"];
+  const need = (LOYAL.find(l => l[0] > pts) || [300 * n])[0];
+  // Spruch je Person und Bon ausgelost, bleibt beim Neuladen gleich
+  const h = [...(session.github + "|" + at)].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+  const prize = SPRUECHE[(h >>> 8) % SPRUECHE.length];
   return `<div class="b-line"></div><h3>EINER-FÜR-ALLE-PUNKTE</h3><div class="b-mid">Das Treueprogramm ohne Vorteile</div>
     ${bRow("Heute gesammelt", pts + (pts === 1 ? " Punkt" : " Punkte"))}
     <div class="b-mid b-gap">Nächste Prämie bei ${need} Punkten:<br>${prize}</div>
@@ -1866,7 +1870,7 @@ function bon(o) {
     ${o.by ? `<div>Es kassierte Sie: ${esc(o.by)}</div>` : ""}
     <div class="b-star" aria-hidden="true">${"*".repeat(60)}</div>
     <div class="b-mid">${o.foot || "Vielen Dank für Ihr Vertrauen<br>und beehren Sie uns bald wieder!"}</div>
-    ${o.short || !nr ? "" : loyalty(o.total)}
+    ${o.short || !nr ? "" : loyalty(o.total, o.at)}
   </div>`;
 }
 const bBal = amount => bRow("Guthaben nach Zustimmung", num(r2((session.user.balance || 0) - amount)));
