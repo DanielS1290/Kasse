@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-4";
+const VERSION = "26.12.29-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -291,6 +291,13 @@ let lastLoad = 0, lastFull = 0;
 // Kleiner Takt zwischendurch: nur Buchungen und Rechnungen (Kasse: auch Gäste), schont das gemeinsame GitHub-Limit
 async function loadLight() {
   const s = session, w = writeSeq, date = dayStr();
+  if (activeTab === "broetchen") {   // Übersicht: nur Tagesdatei und Gäste, spart Abfragen
+    const [t] = await Promise.all([readJson(`days/${date}.json`), loadGuests()]);
+    if (session !== s || w !== writeSeq) return;
+    todayFile = { date, entries: (t && t.data.entries) || [] };
+    lastLoad = Date.now();
+    return;
+  }
   const [t, inv, , cr] = await Promise.all([readJson(`days/${date}.json`), loadInvoices(), activeTab === "kasse" ? loadGuests() : null, activeTab === "kasse" ? loadCredits() : null]);
   if (session !== s || w !== writeSeq) return;
   if (cr) creditList = cr;
@@ -377,7 +384,7 @@ async function heal() {
 // guests.json: [{ id, name, createdAt, until, orders: [{ date, items, status: "open"|"paid", createdAt, paidAt, paidBy, logged }] }]
 let guests = [], guestRepoOk = false, guestHk = false, guestMode = null;   // guestMode null: Anmeldeseite passend zum gespeicherten Token
 const guestToken = () => { try { return localStorage.getItem("kasse_gtoken") || ""; } catch (e) { return ""; } };
-const KIND = { nfs: { label: "NFS-Schüler", pre: "NFS-S-" }, dauer: { label: "Dauergast", pre: "D-Gast-" } };
+const KIND = { nfs: { label: "NFS-Schüler", pre: "NFS-S-" }, dauer: { label: "Dauergast / Azubi", pre: "D-Gast-" } };
 const isExt = g => !!(g && KIND[g.kind]);
 const shiftWord = g => g && g.kind === "nfs" ? "Dienst am " : "24er ";   // Schüler sind keine 24 Stunden da
 const extMe = () => !!session && session.role === "guest" && isExt(session.user);
@@ -1365,7 +1372,7 @@ function renderGuest() {
       <h1>Essensliste FRW 10/1</h1>
       <div class="mut"><i>Hier wird noch kameradschaftlich abgezockt.</i></div>
       <div class="mut" id="g-info" style="margin-top:6px">Gastzugang · bezahlt wird bar beim Kassierer</div>
-      ${gt ? `<select id="g-kind" aria-label="Art des Zugangs" onchange="guestKind()"><option value="">Gast</option>${Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select>
+      ${gt ? `<select id="g-kind" aria-label="Art des Zugangs" onchange="guestKind()"><option value="" disabled selected>Hier auswählen</option><option value="tag">Tagesgast</option>${Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select>
       <input id="g-name" placeholder="Name" aria-label="Name" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <div id="g-ext" hidden><input id="g-pin" placeholder="PIN (4 Ziffern)" aria-label="PIN" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" onkeydown="if(event.key==='Enter')guestLogin()">
       <div class="mut" style="margin-top:8px">Beim ersten Mal denkst du dir die PIN selbst aus. Danach meldest du dich immer mit Name und PIN an.</div></div>
@@ -1376,7 +1383,7 @@ function renderGuest() {
     </div>`;
 }
 function guestKind() {
-  const k = $("#g-kind").value;
+  const k = KIND[$("#g-kind").value] ? $("#g-kind").value : "";   // Tagesgast: ohne PIN
   $("#g-ext").hidden = !k;
   $("#g-info").textContent = k ? KIND[k].label + " · Beträge sammeln sich an, bezahlt wird beim Kassierer" : "Gastzugang · bezahlt wird bar beim Kassierer";
 }
@@ -1414,11 +1421,12 @@ async function extLogin(kind, name, gt) {
 async function guestLogin() {
   const gt = guestToken(), kind = $("#g-kind") ? $("#g-kind").value : "";
   const name = ($("#g-name") ? $("#g-name").value : "").trim().replace(/\s+/g, " ").slice(0, 30);
+  if (gt && !kind) return alert("Bitte oben erst auswählen: Tagesgast, NFS-Schüler oder Dauergast / Azubi.");
   if (!name) return alert("Bitte Namen eingeben.");
   if (!gt) return alert("Kein Gast-Token – bitte den QR-Code beim Kassierer scannen.");
   busyN++; showBusy("Anmeldung …");
   try {
-    if (kind) { await extLogin(kind, name, gt); return; }
+    if (KIND[kind]) { await extLogin(kind, name, gt); return; }
     session = { token: gt, repo: CFG.guestRepo, role: "guest" };
     let me = null;
     await updateJsonRaw("guests.json", list => {
@@ -1614,12 +1622,12 @@ function updateBadge() {
   b.hidden = !n; b.textContent = n;
 }
 
-// ----- AUTOMATISCH AKTUELL: alle 60 s (Kasse und Gast mit offenem Betrag alle 15 s) und komplett beim Zurückkehren in die App -----
+// ----- AUTOMATISCH AKTUELL: alle 60 s (Übersicht, Kasse und Gast mit offenem Betrag alle 15 s) und komplett beim Zurückkehren in die App -----
 let ticking = false, stale = false;   // stale: Neues geladen, Anzeige folgt nach dem Tippen bzw. Schließen der Meldung
 const stateSnap = () => JSON.stringify([config, todayFile, openDays, session.role === "guest" ? session.user : [session.user.balance, session.role, session.name, myPendingInv(), declinedList(), guests, backupProblem()], obWait().length]);
 async function tick(force) {
   if (ticking || document.hidden || !session || !session.github || !session.user || !todayFile || session.mustChangePin || busyN || booking || responding || pressT) return;
-  const guest = session.role === "guest", fast = guest ? gOpenOrders(session.user).length > 0 : activeTab === "kasse";
+  const guest = session.role === "guest", fast = guest ? gOpenOrders(session.user).length > 0 : ["kasse", "broetchen"].includes(activeTab);
   if (Date.now() - lastLoad < (force === true ? 3000 : fast || obWait().length ? 15000 : 60000)) return;
   ticking = true;
   const s = session, before = stateSnap();
@@ -1718,7 +1726,7 @@ function renderEintragen() {
     <div class="card">
       <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3" ${dinnerOn() ? cols(mealList()) : ""}>${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub title">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
+    <div class="card"><div class="grid3 meals${mealList().length > 3 ? " four" : ""}" style="grid-template-columns:repeat(${dinnerOn() ? Math.min(4, mealList().length) : Math.max(3, Math.min(4, mealList().length))},minmax(0,1fr))">${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub title">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
     <div class="diet"><button onclick="dietInfo('Vegan')">Vegan</button><button onclick="dietInfo('Vegetarisch')">Vegetarisch</button></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
@@ -1974,6 +1982,51 @@ const hhmm = iso => { try { return iso ? new Date(iso).toLocaleTimeString("de-DE
 const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const resLabel = r => r.how === "corrected" ? "neu berechnet" : "erledigt";
 let histScope = "mine";
+
+// Jemand muss nach Dienstantritt auf eine andere Wache: heutige, noch nicht bezahlte Buchungen dieser Person entfernen.
+// Bezahltes, Rechnungen/Gutschriften und Zahlungen an die Kasse bleiben stehen.
+const dayOpen = e => !e.pos && !e.resolved && ["open", "pushed", "declined"].includes(e.status);
+const isPayItem = i => String(i.article).startsWith("pay-");
+const foodOrder = o => o.status === "open" && !o.pos && o.date === dayStr() && (o.items || []).some(i => !isPayItem(i));
+function dayPeople() {
+  const list = [];
+  for (const e of (todayFile.entries || []).filter(e => dayOpen(e) && !e.guest)) {
+    let p = list.find(x => x.key === e.user);
+    if (!p) list.push(p = { key: e.user, name: e.name || e.user, sum: 0 });
+    p.sum = r2(p.sum + sum(e));
+  }
+  for (const g of guests) {
+    const items = (g.orders || []).filter(foodOrder).flatMap(o => o.items.filter(i => !isPayItem(i)));
+    if (items.length) list.push({ key: g.id, guest: true, name: gName(g), sum: r2(sum({ items })) });
+  }
+  return list.sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+const dayRemoveCard = () => `<details class="card ud" ${openG.weg ? "open" : ""} ontoggle="openG.weg=this.open"><summary class="ctr"><span class="un">Person für heute entfernen</span></summary>
+  <div class="mut">Löscht die noch nicht bezahlten Buchungen von heute, z. B. bei Wechsel auf eine andere Wache.</div>
+  ${dayPeople().map(p => `<div class="row"><span class="l">${esc(p.name)} · ${eur(p.sum)}</span><button class="sm bad" onclick="removeFromDay('${esc(p.key)}')">Entfernen</button></div>`).join("") || `<div class="mut" style="margin-top:8px">Heute keine offenen Buchungen.</div>`}</details>`;
+async function removeFromDay(key) {
+  const p = dayPeople().find(x => x.key === key), date = todayFile.date;
+  if (!p || !confirm(`${p.name} für heute entfernen?\nNoch nicht bezahlte Buchungen über ${eur(p.sum)} werden gelöscht.`)) return;
+  const msg = `Für den Tag entfernt: ${p.name} (${eur(p.sum)}) – von ${session.name}`;
+  await act("Entfernen", async () => {
+    if (p.guest) {
+      guests = await updateJson("guests.json", list => {
+        const g = (list || []).find(x => x.id === key);
+        if (!g || !(g.orders || []).some(foodOrder)) return SKIP;
+        g.orders = g.orders.map(o => foodOrder(o) ? { ...o, items: o.items.filter(isPayItem) } : o).filter(o => (o.items || []).length);
+        return list;
+      }, msg, CFG.guestRepo) || guests;
+      return;
+    }
+    const u = await readJson("users.json"), me = ((u && u.data) || []).find(v => v.github === key), paid = new Set((me && me.charged) || []);   // schon abgebucht → bleibt
+    setDay(date, await updateJson(`days/${date}.json`, day => {
+      const all = (day && day.entries) || [], keep = all.filter(e => !(e.user === key && !e.guest && dayOpen(e) && !paid.has(dayKey(date, e))));
+      if (keep.length === all.length) return SKIP;
+      day.entries = keep;
+      return day;
+    }, msg));
+  });
+}
 async function renderHistorie() {
   const main = document.querySelector("#main");
   const isGuest = session.role === "guest";   // Gast: nur die eigenen Bestellungen aus dem Gast-Repo
@@ -2015,7 +2068,7 @@ async function renderHistorie() {
   const hn = n => /^(NFS-S|D-Gast)-/.test(n) ? `<b class="hn gn">${esc(n)}</b>` : String(n).startsWith("Gast_") ? `<b class="hn gn">Gast ${esc(n.slice(5))}</b>` : `<b class="hn">${esc(n)}</b>`;   // Gäste ohne Unterstrich
   // vier Spalten: Text (in der DG mit Name darüber) | Uhrzeit | Statusblase | Betrag; cls "pos"/"neg" = Kontobewegung ohne Blase
   const row = (t, name, text, cls, label, amount, res) => { const mv = cls === "pos" || cls === "neg"; return { t, html: `<div class="hrow ${isUser ? "own" : ""}"><span class="hi">${isUser ? "" : hn(name)}${text}</span><small class="tm">${hhmm(t)}</small><span class="hr">${mv ? "" : `<span class="chip ${cls}">${label}</span>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span><b class="ha ${mv ? cls : ""}">${mv ? label : eur(amount)}</b></div>` }; };
-  let html = `<h2>Historie</h2>${scopeBar}`, any = false;
+  let html = `<h2>Historie</h2>${scopeBar}${isUser ? "" : dayRemoveCard()}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
     if (!entries.length && !cr.length && !ivs.length) continue;

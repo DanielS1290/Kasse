@@ -647,3 +647,8 @@ details.ud button.altx{width:auto;flex:0 0 auto;margin:0;padding:0 10px}
 
 /* 26.12.29-1: Hinweis Guthaben / Papierliste */
 .paperinfo{width:fit-content;max-width:100%;margin:0 auto 10px;padding:8px 16px;border-radius:999px;background:#23335f;color:#fff;font-size:14px;font-weight:600;text-align:center}
+
+/* 26.12.29-5: vier Kacheln in der Mahlzeiten-Reihe */
+.grid3.meals.four{gap:6px}
+.grid3.meals.four .opt{padding-left:2px;padding-right:2px;min-width:0}
+.grid3.meals.four .opt b{font-size:clamp(10.5px,3vw,13.5px);letter-spacing:-.2px}
