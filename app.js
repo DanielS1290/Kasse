@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-3";
+const VERSION = "26.12.29-4";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1667,7 +1667,7 @@ function setTab(t) {
 
 
 // ----- TAB: EINTRAGEN -----
-const rollImg = n => { const k = /roggen/i.test(n) ? "roggen" : /k(ö|oe)rner/i.test(n) ? "koerner" : /normal/i.test(n) ? "normal" : ""; return k ? `broetchen-${k}.png?v=3` : ""; };
+const rollImg = n => { const k = /roggen/i.test(n) ? "roggen" : /k(ö|oe)rner/i.test(n) ? "koerner" : /normal/i.test(n) ? "normal" : ""; return k ? `broetchen-${k}.png?v=4` : ""; };
 function renderEintragen() {
   const [y, m, d] = dayStr().split("-");
   const mine = (todayFile.entries || []).filter(e => e.user === session.github && (e.status === "open" || e.status === "pushed"));
