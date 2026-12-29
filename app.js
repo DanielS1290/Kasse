@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-6";
+const VERSION = "26.12.29-7";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1705,7 +1705,7 @@ function renderEintragen() {
     const n = cart[key] || 0;
     if (hid) return `<button class="opt hid" disabled><b>${title}</b><small>${price}</small></button>`;
     if (/^[ma]:/.test(key)) {
-      if (done.has((key[0] === "a" ? "a-" : "") + key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>heute gebucht ✔</small></button>`;
+      if (done.has((key[0] === "a" ? "a-" : "") + key.slice(2))) return `<button class="opt done" disabled><b>${title}</b><small>gebucht</small></button>`;
       return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">✔</span>` : ""}</button>`;
     }
     return `<button class="opt ${n ? "sel" : ""}" onpointerdown="pressStart('${key}')" onpointerup="pressEnd('${key}')" onpointerleave="pressCancel()" onpointercancel="pressCancel()" oncontextmenu="return false"><b>${title}</b><small>${price}</small>${n ? `<span class="badge">${key.startsWith("b:") ? "✔" : n}</span>` : ""}</button>`;
