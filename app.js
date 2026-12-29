@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-1";
+const VERSION = "26.12.29-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1711,7 +1711,7 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner"><span>Testbetrieb<small>(parallel in Papierliste eintragen)</small></span></div>
-    ${session.role === "guest" ? "" : `<div class="paperinfo">ⓘ Beim Guthaben zählt die Papierliste</div>`}
+    ${session.role === "guest" ? "" : `<div class="paperinfo">ⓘ Betrag auf Papierliste verbindlich</div>`}
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
