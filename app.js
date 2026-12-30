@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.29-10";
+const VERSION = "26.12.30-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -2734,9 +2734,9 @@ async function resetAll() {
 }
 
 // ===== BACKUP =====
-// Das Repo Kasse_Backup sichert am Tag nach jedem Dienst gegen 12 Uhr und schreibt das Ergebnis nach Kasse_data/backup.json.
-// Fehlt bis 15 Uhr ein erfolgreiches Backup, warnt die App den Admin (auch wenn gar keine Rückmeldung kommt).
-const BK_FROM = "2026-12-23", BK_WARN_HOUR = 15;   // erster überwachter Dienst
+// Das Repo Kasse_Backup sichert am Tag nach jedem Dienst ab 8:30 Uhr und schreibt das Ergebnis nach Kasse_data/backup.json.
+// Fehlt bis 22 Uhr ein erfolgreiches Backup, warnt die App den Admin (auch wenn gar keine Rückmeldung kommt).
+const BK_FROM = "2026-12-23", BK_WARN_HOUR = 22;   // erster überwachter Dienst
 let bkState, bkAt = 0;   // undefined = noch nicht gelesen, null = Datei fehlt
 async function loadBackupState(force) {
   if (!session || session.role !== "admin" || (!force && Date.now() - bkAt < 600000)) return;
@@ -2948,7 +2948,7 @@ async function renderAdmin() {
     </details>
     <details class="card ud">
       <summary>${si("db")}<span class="un">Backup</span></summary>
-      <div class="mut" style="margin:-6px 0 8px">${backupProblem() ? `<b class="neg">⚠ ${esc(backupProblem())}</b>` : bkState && bkState.lastOk ? `Letztes automatisches Backup: <b style="color:#fff">${dm(bkState.lastOk)}</b>${bkState.count ? ` · ${bkState.count} vorhanden` : ""} ✔` : "Noch keine Rückmeldung vom automatischen Backup."}<br>Läuft am Tag nach jedem Dienst gegen 12 Uhr.</div>
+      <div class="mut" style="margin:-6px 0 8px">${backupProblem() ? `<b class="neg">⚠ ${esc(backupProblem())}</b>` : bkState && bkState.lastOk ? `Letztes automatisches Backup: <b style="color:#fff">${dm(bkState.lastOk)}</b>${bkState.count ? ` · ${bkState.count} vorhanden` : ""} ✔` : "Noch keine Rückmeldung vom automatischen Backup."}<br>Läuft am Tag nach jedem Dienst ab 8:30 Uhr, je nach GitHub auch später.</div>
       <button class="primary" onclick="makeBackup()">Backup herunterladen</button>
       <button onclick="document.querySelector('#bk-file').click()">Backup einspielen …</button>
       <input type="file" id="bk-file" accept=".json,application/json" hidden onchange="pickBackup(this)">
