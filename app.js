@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.30-1";
+const VERSION = "26.12.30-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1880,7 +1880,7 @@ const payBtns = (key, yes) => `<div class="b-btns">
       <button class="bad" onclick="respond('${esc(key)}', false)">✘ Ablehnen</button>
       <button class="ok" onclick="respond('${esc(key)}', true)">✔ ${yes} &amp; bezahlen</button></div>`;
 const pendingDayCard = ({ e, date, key }) => `<div class="b-wrap">${bon({
-  title: "TAGESABSCHLUSS", sub: "24er vom " + dLabel(date) + (e.fixed ? `<br>* Vom Kassierer angepasst *<br>vorher ${num(e.fixed.was)}` : ""),
+  title: "TAGESABSCHLUSS", sub: "24er vom " + dLabel(date) + (e.fixed ? `<br><span class="b-fix">* Vom Kassierer angepasst *</span><br>vorher ${num(e.fixed.was)}` : ""),
   body: bItems(e.items || []), total: sum(e), after: bBal(sum(e)), at: e.pushedAt || e.createdAt, by: e.pushedByName || (userBy(e.pushedBy) || {}).name || e.pushedBy
 })}${payBtns(key, "Zustimmen")}</div>`;
 const invoiceCard = i => `<div class="b-wrap">${bon({
