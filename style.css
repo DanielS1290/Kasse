@@ -656,3 +656,9 @@ details.ud button.altx{width:auto;flex:0 0 auto;margin:0;padding:0 10px}
 
 /* 26.12.29-6: Sirupflasche */
 .opt img.mug.sirup{height:46px;margin-bottom:2px}
+
+/* Kacheln: Preis bzw. „gebucht“ unten auf einer Höhe, Name direkt darüber, Bild mittig im Rest */
+.grid3 .opt{justify-content:flex-end}
+.grid3 .opt:has(img){padding-bottom:14px}
+.grid3 .opt img.mug{margin-top:auto;margin-bottom:auto}
+.grid3 .opt small,.grid3 .opt.done small{font-size:13.5px;line-height:18px;margin-top:2px}

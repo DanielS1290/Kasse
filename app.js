@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.30-2";
+const VERSION = "26.12.30-5";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -1720,7 +1720,6 @@ function renderEintragen() {
   };
   document.querySelector("#main").innerHTML = `
     <div class="testbanner"><span>Testbetrieb<small>(parallel in Papierliste eintragen)</small></span></div>
-    ${session.role === "guest" ? "" : `<div class="paperinfo">ⓘ Betrag auf Papierliste verbindlich</div>`}
     <div class="daybar"><span>${shiftInfoAt(Date.now()).idle ? "heute kein Dienst" : `${extMe() && session.user.kind === "nfs" ? "Dienst" : "24er"} am ${d}.${m}.${y.slice(2)}`}</span><span class="amt">${session.role === "guest" ? "" : ico("cart") + " "}${session.role === "guest" && !booked && gPaid(session.user) ? `<b class="paid">bezahlt</b>` : eur(booked)}${add ? `<em> + ${eur(add)}</em>` : ""}</span></div>
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
@@ -1737,6 +1736,7 @@ function renderEintragen() {
       <div class="eig payin"><input id="pk-amt" type="text" inputmode="numeric" placeholder="0,00 €" aria-label="Betrag in Euro" value="${esc(payDraft.a)}" oninput="fmtMoney(this);payDraft.a=this.value"><input id="pk-txt" placeholder="Betreff" aria-label="Betreff" maxlength="40" autocomplete="off" value="${esc(payDraft.t)}" oninput="payDraft.t=this.value"></div>
       <button class="primary" onclick="payKasse()">An Kasse senden</button>
     </details>`}
+    ${session.role === "guest" ? "" : `<div class="paperinfo">ⓘ Betrag auf Papierliste verbindlich</div>`}
     <div class="bookbar">
       <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" && !extMe() ? `<button style="margin-top:8px" onclick="logout(true)">Abmelden</button>` : ""}
@@ -1856,7 +1856,7 @@ function loyalty(total, at) {
   return `<div class="b-line"></div><h3>EINER-FÜR-ALLE-PUNKTE</h3><div class="b-mid">Das Treueprogramm ohne Vorteile</div>
     ${bRow("Heute gesammelt", pts + (pts === 1 ? " Punkt" : " Punkte"))}
     <div class="b-mid b-gap">Nächste Prämie bei ${need} Punkten:<br>${prize}</div>
-    <div class="b-mid b-gap">Punkte verfallen<br>am Ende des Dienstes.</div>`;
+    <div class="b-mid b-gap">Punkte verfallen bei Dienstende.</div>`;
 }
 function bon(o) {
   const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + "11269" : "";   // Zeitpunkt + immer 11269
