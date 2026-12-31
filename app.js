@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.30-5";
+const VERSION = "26.12.31-1";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -188,6 +188,36 @@ async function sendOp(op, again) {
     list.push(op.rec);
     return list;
   }, op.msg, CFG.dataRepo);
+  if (op.kind === "korr") {   // Artikel beim Kollegen löschen; war er schon abgebucht, zurück aufs Guthaben
+    const u0 = await readJson("users.json", CFG.dataRepo), charged = new Set((((u0 && u0.data) || []).find(v => v.github === op.user) || {}).charged || []);
+    const day = await updateJsonRaw(`days/${op.date}.json`, day => {
+      if (!day) throw bizErr("Buchung nicht gefunden.");
+      day.korr = day.korr || [];
+      if (day.korr.some(k => k.id === op.id)) return SKIP;
+      const paid = e => e.status === "approved" || charged.has(dayKey(op.date, e)), same = i => i.article === op.article && i.price === op.price;
+      // zuerst noch nicht bezahlte, davon die neueste
+      const e = day.entries.filter(e => e.user === op.user && itemRemovable(e) && e.items.some(same))
+        .sort((a, b) => paid(a) - paid(b) || String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+      if (!e) throw bizErr("Der Artikel ist nicht mehr gebucht.");
+      const it = e.items.find(same);
+      it.qty -= 1; e.items = e.items.filter(i => i.qty > 0);
+      if (e.total !== undefined) e.total = sum(e);
+      day.korr = [...day.korr, { id: op.id, user: op.user, refund: paid(e) ? op.price : 0 }].slice(-100);
+      if (!e.items.length) day.entries = day.entries.filter(x => x !== e);
+      return day;
+    }, op.msg, CFG.dataRepo);
+    const refund = (day.korr.find(k => k.id === op.id) || {}).refund || 0;
+    if (!refund) return null;
+    try {
+      return await updateJsonRaw("users.json", users => {
+        const u = (users || []).find(x => x.github === op.user);
+        if (!u || (u.refunds || []).includes(op.id)) return SKIP;
+        u.balance = r2((u.balance || 0) + refund);
+        u.refunds = [...(u.refunds || []), op.id].slice(-30);
+        return users;
+      }, "Erstattung " + eur(refund) + " – " + op.msg, CFG.dataRepo);
+    } catch (e) { e.unsure = true; throw e; }   // Artikel ist schon weg: Erstattung im Ausgang behalten und nachholen
+  }
   if (op.kind === "geld") {   // Guthaben + Journal in EINEM Schritt, danach Protokoll (wird sonst von heal() nachgeholt)
     if (again && (await loadCredits()).some(c => c.id === op.rec.id)) return null;
     const us = await updateJsonRaw("users.json", users => {
@@ -1859,7 +1889,7 @@ function loyalty(total, at) {
     <div class="b-mid b-gap">Punkte verfallen bei Dienstende.</div>`;
 }
 function bon(o) {
-  const t = Date.parse(o.at), nr = Number.isFinite(t) ? String(t).padStart(13, "0") + "11269" : "";   // Zeitpunkt + immer 11269
+  const t = Date.parse(o.at), nr = Number.isFinite(t) ? "112104610301083169" : "";   // feste Bon-Nummer
   return `<div class="bon">
     ${o.short ? `<h3>${o.title}</h3>${o.sub ? `<div class="b-mid">${o.sub}</div>` : ""}` : `<div class="b-head"><img class="b-logo" src="wappen-bon.png?v=1" alt=""><div><small>FRW 10/1<br>Deuil-la-Barre-Straße 69<br>60437 Frankfurt am Main</small><h3>${o.title}</h3>${o.sub || ""}</div></div>`}
     ${o.body}
@@ -2006,9 +2036,36 @@ function dayPeople() {
   }
   return list.sort((a, b) => a.name.localeCompare(b.name, "de"));
 }
-const dayRemoveCard = () => `<details class="card ud" ${openG.weg ? "open" : ""} ontoggle="openG.weg=this.open"><summary class="ctr"><span class="un">Person für heute entfernen</span></summary>
-  <div class="mut">Löscht die noch nicht bezahlten Buchungen von heute, z. B. bei Wechsel auf eine andere Wache.</div>
-  ${dayPeople().map(p => `<div class="row"><span class="l">${esc(p.name)} · ${eur(p.sum)}</span><button class="sm bad" onclick="removeFromDay('${esc(p.key)}')">Entfernen</button></div>`).join("") || `<div class="mut" style="margin-top:8px">Heute keine offenen Buchungen.</div>`}</details>`;
+// Artikel je Kollege heute (auch schon bezahlte, die werden erstattet)
+function dayArticles(user) {
+  const m = new Map();
+  for (const e of (todayFile.entries || []).filter(e => e.user === user && itemRemovable(e))) for (const i of e.items || []) {
+    const k = i.article + "|" + i.price, x = m.get(k) || { article: i.article, price: i.price, name: i.name || i.article, qty: 0 };
+    x.qty += i.qty; m.set(k, x);
+  }
+  return [...m.values()];
+}
+const itemRemovable = e => !e.guest && !e.pos && !e.resolved;
+function dayRemoveCard() {
+  const list = dayPeople();
+  for (const e of (todayFile.entries || []).filter(itemRemovable)) if ((e.items || []).length && !list.some(p => p.key === e.user)) list.push({ key: e.user, name: e.name || e.user, sum: 0 });
+  list.sort((a, b) => a.name.localeCompare(b.name, "de"));
+  const person = p => `<div class="row"><span class="l"><b>${esc(p.name)}</b></span>${p.sum ? `<button class="sm bad" onclick="removeFromDay('${esc(p.key)}')">Alles offene (${eur(p.sum)})</button>` : ""}</div>`
+    + (p.guest ? "" : dayArticles(p.key).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name)}</span><button class="sm bad" onclick="removeItemFor('${esc(p.key)}','${esc(i.article)}',${i.price})">−1</button></div>`).join(""));
+  return `<details class="card ud" ${openG.weg ? "open" : ""} ontoggle="openG.weg=this.open"><summary class="ctr"><span class="un">Buchungen heute löschen</span></summary>
+  <div class="mut">Einzelne Artikel mit −1. Schon bezahlte Beträge gehen zurück aufs Guthaben.</div>
+  ${list.map(person).join("") || `<div class="mut" style="margin-top:8px">Heute keine Buchungen.</div>`}</details>`;
+}
+async function removeItemFor(user, article, price) {
+  const i = dayArticles(user).find(x => x.article === article && x.price === price), name = (userBy(user) || {}).name || user;
+  if (!i || !confirm(`1× ${i.name} bei ${name} löschen?`)) return;
+  const op = { id: newId(), kind: "korr", date: todayFile.date, user, article, price, msg: `Gelöscht: 1× ${i.name} bei ${name} – von ${session.name}` };
+  await act("Löschen", async () => {
+    const us = await commitOp(op);
+    if (us) { allUsers = us; session.user = userBy(session.github) || session.user; }
+    await loadData();
+  });
+}
 async function removeFromDay(key) {
   const p = dayPeople().find(x => x.key === key), date = todayFile.date;
   if (!p || !confirm(`${p.name} für heute entfernen?\nNoch nicht bezahlte Buchungen über ${eur(p.sum)} werden gelöscht.`)) return;
