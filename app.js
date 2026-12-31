@@ -13,7 +13,7 @@ const CFG = {
 const GUEST_HOURS = 26;             // Gastzugang gilt ab Anmeldung so viele Stunden
 
 // ===== VERSION (Format yy.mm.dd-x, x = laufende Nummer am Tag) =====
-const VERSION = "26.12.31-1";
+const VERSION = "26.12.31-2";
 
 // ===== STATE =====
 let session = null;        // { token, github, role, name, user }
@@ -196,7 +196,7 @@ async function sendOp(op, again) {
       if (day.korr.some(k => k.id === op.id)) return SKIP;
       const paid = e => e.status === "approved" || charged.has(dayKey(op.date, e)), same = i => i.article === op.article && i.price === op.price;
       // zuerst noch nicht bezahlte, davon die neueste
-      const e = day.entries.filter(e => e.user === op.user && itemRemovable(e) && e.items.some(same))
+      const e = day.entries.filter(e => e.user === op.user && (!op.src || e.createdAt === op.src) && itemRemovable(e) && e.items.some(same))
         .sort((a, b) => paid(a) - paid(b) || String(b.createdAt).localeCompare(String(a.createdAt)))[0];
       if (!e) throw bizErr("Der Artikel ist nicht mehr gebucht.");
       const it = e.items.find(same);
@@ -2036,30 +2036,28 @@ function dayPeople() {
   }
   return list.sort((a, b) => a.name.localeCompare(b.name, "de"));
 }
-// Artikel je Kollege heute (auch schon bezahlte, die werden erstattet)
-function dayArticles(user) {
-  const m = new Map();
-  for (const e of (todayFile.entries || []).filter(e => e.user === user && itemRemovable(e))) for (const i of e.items || []) {
-    const k = i.article + "|" + i.price, x = m.get(k) || { article: i.article, price: i.price, name: i.name || i.article, qty: 0 };
-    x.qty += i.qty; m.set(k, x);
-  }
-  return [...m.values()];
-}
 const itemRemovable = e => !e.guest && !e.pos && !e.resolved;
-function dayRemoveCard() {
-  const list = dayPeople();
-  for (const e of (todayFile.entries || []).filter(itemRemovable)) if ((e.items || []).length && !list.some(p => p.key === e.user)) list.push({ key: e.user, name: e.name || e.user, sum: 0 });
-  list.sort((a, b) => a.name.localeCompare(b.name, "de"));
-  const person = p => `<div class="row"><span class="l"><b>${esc(p.name)}</b></span>${p.sum ? `<button class="sm bad" onclick="removeFromDay('${esc(p.key)}')">Alles offene (${eur(p.sum)})</button>` : ""}</div>`
-    + (p.guest ? "" : dayArticles(p.key).map(i => `<div class="row"><span class="l">${i.qty}× ${esc(i.name)}</span><button class="sm bad" onclick="removeItemFor('${esc(p.key)}','${esc(i.article)}',${i.price})">−1</button></div>`).join(""));
-  return `<details class="card ud" ${openG.weg ? "open" : ""} ontoggle="openG.weg=this.open"><summary class="ctr"><span class="un">Buchungen heute löschen</span></summary>
-  <div class="mut">Einzelne Artikel mit −1. Schon bezahlte Beträge gehen zurück aufs Guthaben.</div>
-  ${list.map(person).join("") || `<div class="mut" style="margin-top:8px">Heute keine Buchungen.</div>`}</details>`;
+// "löschen"-Blase hinter "gebucht" (Kassierer, nur Buchungen dieses Dienstes); schon Bezahltes wird erstattet
+function delBubble(e) {
+  if (!e.src || !(e.items || []).length) return "";
+  const id = e.user + "|" + e.createdAt;
+  let body;
+  if (e.guest) {
+    const g = dayPeople().find(p => p.guest && (p.key === e.user || "gast-" + p.key === e.user));
+    if (!g || e.status !== "open") return "";
+    body = `<div><button class="sm bad" onclick="removeFromDay('${esc(g.key)}')">Alles offene (${eur(g.sum)})</button></div>`;
+  } else {
+    if (!itemRemovable(e)) return "";
+    body = e.items.map(i => `<div class="hdel-row"><span>${i.qty}× ${esc(i.name || i.article)}</span><button class="sm bad" onclick="removeItemFor('${esc(e.user)}','${esc(e.src)}','${esc(i.article)}',${i.price})">−1</button></div>`).join("");
+  }
+  return `<details class="hbk hdel" ${openG.del === id ? "open" : ""} ontoggle="if(this.open)openG.del='${esc(id)}';else if(openG.del==='${esc(id)}')openG.del=''"><summary>löschen</summary>${body}</details>`;
 }
-async function removeItemFor(user, article, price) {
-  const i = dayArticles(user).find(x => x.article === article && x.price === price), name = (userBy(user) || {}).name || user;
-  if (!i || !confirm(`1× ${i.name} bei ${name} löschen?`)) return;
-  const op = { id: newId(), kind: "korr", date: todayFile.date, user, article, price, msg: `Gelöscht: 1× ${i.name} bei ${name} – von ${session.name}` };
+async function removeItemFor(user, src, article, price) {
+  const same = x => x.article === article && x.price === price;
+  const e = (todayFile.entries || []).find(e => e.user === user && e.createdAt === src && itemRemovable(e) && e.items.some(same)), i = e && e.items.find(same);
+  const name = (userBy(user) || {}).name || (e && e.name) || user;
+  if (!i || !confirm(`1× ${i.name || i.article} bei ${name} löschen?${e.status === "approved" ? `\n${eur(price)} gehen zurück aufs Guthaben.` : ""}`)) return;
+  const op = { id: newId(), kind: "korr", date: todayFile.date, user, src, article, price, msg: `Gelöscht: 1× ${i.name || i.article} bei ${name} – von ${session.name}` };
   await act("Löschen", async () => {
     const us = await commitOp(op);
     if (us) { allUsers = us; session.user = userBy(session.github) || session.user; }
@@ -2107,12 +2105,13 @@ async function renderHistorie() {
     ? (session.user.orders || []).filter(o => (o.items || []).length).map(o => ({ date: o.date, entries: [{ ...o, user: session.github, name: session.name, status: o.status === "paid" ? "approved" : extMe() && extCalled(session.user) ? "pushed" : "open" }] }))
     : (await Promise.all(files.slice(0, 30).map(loadDayFile))).filter(Boolean);
   for (const day of dayFiles) {
-    for (const e of day.entries.filter(e => !isUser || e.user === session.github).flatMap(bookings)) {
+    const src = !isUser && day.date === todayFile.date;   // nur in diesem Dienst kann gelöscht werden
+    for (const e of day.entries.filter(e => !isUser || e.user === session.github).map(e => src ? { ...e, src: e.createdAt } : e).flatMap(bookings)) {
       const k = e.createdAt ? isoDay(new Date(e.createdAt)) : day.date;   // Datum der Buchung, nicht des Dienstes
       (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
     }
   }
-  if (!isUser) for (const e of guestPending(dayFiles.flatMap(d => d.entries)).flatMap(bookings)) {   // Gäste, die noch nicht bezahlt haben
+  if (!isUser) for (const e of guestPending(dayFiles.flatMap(d => d.entries)).map(e => ({ ...e, src: e.createdAt })).flatMap(bookings)) {   // Gäste, die noch nicht bezahlt haben
     const k = isoDay(new Date(e.createdAt));
     (days[k] = days[k] || { entries: [], credits: [] }).entries.push(e);
   }
@@ -2129,15 +2128,15 @@ async function renderHistorie() {
   const booked = e => e.pos ? esc(e.items[0].name) : (e.items || []).length ? `<details class="hbk"><summary>gebucht</summary>${e.items.map(i => `<div>${i.qty}× ${esc(i.name || i.article)}</div>`).join("")}</details>` : "–";   // Artikel erst nach Antippen
   const hn = n => /^(NFS-S|D-Gast)-/.test(n) ? `<b class="hn gn">${esc(n)}</b>` : String(n).startsWith("Gast_") ? `<b class="hn gn">Gast ${esc(n.slice(5))}</b>` : `<b class="hn">${esc(n)}</b>`;   // Gäste ohne Unterstrich
   // vier Spalten: Text (in der DG mit Name darüber) | Uhrzeit | Statusblase | Betrag; cls "pos"/"neg" = Kontobewegung ohne Blase
-  const row = (t, name, text, cls, label, amount, res) => { const mv = cls === "pos" || cls === "neg"; return { t, html: `<div class="hrow ${isUser ? "own" : ""}"><span class="hi">${isUser ? "" : hn(name)}${text}</span><small class="tm">${hhmm(t)}</small><span class="hr">${mv ? "" : `<span class="chip ${cls}">${label}</span>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span><b class="ha ${mv ? cls : ""}">${mv ? label : eur(amount)}</b></div>` }; };
-  let html = `<h2>Historie</h2>${scopeBar}${isUser ? "" : dayRemoveCard()}`, any = false;
+  const row = (t, name, text, cls, label, amount, res, del) => { const mv = cls === "pos" || cls === "neg"; return { t, html: `<div class="hrow ${isUser ? "own" : ""}"><span class="hi">${isUser ? "" : hn(name)}${del ? "" : text}</span><small class="tm">${hhmm(t)}</small><span class="hr">${mv ? "" : `<span class="chip ${cls}">${label}</span>`}${res ? `<small class="mut">${resLabel(res)}</small>` : ""}</span><b class="ha ${mv ? cls : ""}">${mv ? label : eur(amount)}</b>${del ? `<div class="hbks">${text}${del}</div>` : ""}</div>` }; };
+  let html = `<h2>Historie</h2>${scopeBar}`, any = false;
   for (const date of Object.keys(days).sort().reverse().slice(0, 30)) {
     const { entries, credits: cr } = days[date]; const ivs = days[date].invs || [];
     if (!entries.length && !cr.length && !ivs.length) continue;
     any = true;
     const [y, m, d] = date.split("-");
     const rows = [
-      ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, booked(e), e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved)),
+      ...entries.map(e => row(e.createdAt || e.respondedAt || "", e.name || e.user, booked(e), e.status, e.status === "pushed" ? "wartet" : statusLabel(e.status), sum(e), e.resolved, delBubble(e))),
       ...ivs.map(iv => row(iv.respondedAt || iv.createdAt, iv.name || iv.user, "Rechnung: " + esc(iv.text), iv.status, statusLabel(iv.status), iv.amount, iv.resolved)),
       ...cr.map(c => row(c.at, c.name || c.user, esc(crText(c)), c.amount < 0 ? "neg" : "pos", crAmt(c)))
     ].sort((a, b) => String(b.t).localeCompare(String(a.t)));

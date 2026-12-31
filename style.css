@@ -662,3 +662,9 @@ details.ud button.altx{width:auto;flex:0 0 auto;margin:0;padding:0 10px}
 .grid3 .opt:has(img){padding-bottom:14px}
 .grid3 .opt img.mug{margin-top:auto;margin-bottom:auto}
 .grid3 .opt small,.grid3 .opt.done small{font-size:13.5px;line-height:18px;margin-top:2px}
+
+/* Historie: "löschen"-Blase neben "gebucht" */
+.hbks{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;margin-top:-4px}
+.hbks .hbk>div{font-size:14px}
+.hdel-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:5px}
+.hdel button.sm{margin:0;width:auto;white-space:nowrap}
