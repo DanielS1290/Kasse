@@ -421,7 +421,7 @@ const extMe = () => !!session && session.role === "guest" && isExt(session.user)
 const gName = g => (isExt(g) ? KIND[g.kind].pre : "Gast_") + g.name;
 const extUsers = () => guests.filter(isExt).map(g => ({ github: "gast-" + g.id, name: gName(g), open: gOpenSum(g) })).sort((a, b) => a.name.localeCompare(b.name, "de"));   // für Rechnung, Gutschrift und Admin
 const gActive = g => Date.parse(g.until) > Date.now();
-const gOpenOrders = g => (g.orders || []).filter(o => o.status === "open" && (o.items || []).length);
+const gOpenOrders = g => (g.orders || []).filter(o => o.status === "open" && sum(o) > 0);
 const gOpenSum = g => Math.round(gOpenOrders(g).reduce((a, o) => a + sum(o), 0) * 100) / 100;
 const gPaid = g => !isExt(g) && !gOpenOrders(g).length && (g.orders || []).some(o => o.status === "paid");   // alles bar abkassiert
 const gBusy = g => gOpenOrders(g).length > 0 || (g.orders || []).some(o => o.status === "paid" && !o.logged);
@@ -766,11 +766,16 @@ let cart = {};          // key -> Anzahl; r:<id> Brötchen, m:<id> Mahlzeit, x:<
 let booking = false;
 const openG = { sd: false };
 const extraList = () => (config.extras && config.extras.length ? config.extras : [0.3, 0.5, 0.8, 1]);
-const sundayItems = () => (config.sunday && config.sunday.items && config.sunday.items.length ? config.sunday.items : [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }]);
+const sundayRaw = () => (config.sunday && config.sunday.items && config.sunday.items.length ? config.sunday.items : [{ id: "knobi", name: "Knobibaguette", price: 2 }, { id: "kraeuter", name: "Kräuterbaguette", price: 2 }]);
+// Spender (für das ganze Essen): dann kostet es nichts, auf der Startseite steht sein Name statt des Betrags
+const donorOf = pre => String(((pre === "din" ? config.dinner : config.sunday) || {}).donor || "");
+const donated = (pre, list) => donorOf(pre) ? list.map(i => ({ ...i, price: 0 })) : list;
+const sundayItems = () => donated("alt", sundayRaw());
+const altPrice = (pre, price) => donorOf(pre) ? "Spende: " + esc(donorOf(pre)) : price ? eur(price) : "";
 const sundayOn = () => !!(config.sunday && config.sunday.active && (!config.sunday.until || Date.now() < Date.parse(config.sunday.until)));
 // Alternatives Abendessen (Kasse, bis zu 3 Möglichkeiten): ersetzt bis Schichtende 08:00 die Abendessen-Kachel
 const dinnerOn = () => !!(config.dinner && config.dinner.active && (config.dinner.items || []).length && Date.now() < Date.parse(config.dinner.until));
-const dinnerItems = () => (dinnerOn() ? config.dinner.items : []);
+const dinnerItems = () => (dinnerOn() ? donated("din", config.dinner.items) : []);
 const isAbend = m => m.id === "abendessen" || /abend/i.test(m.name || "");
 const mealList = () => (dinnerOn() ? config.meals.filter(m => !isAbend(m)) : config.meals);
 const rollPrice = r => r.price ?? config.breakfast.price;
@@ -896,7 +901,7 @@ async function pushDay() {
       setDay(date, await updateJson(`days/${date}.json`, day => {
         const o = ((day && day.entries) || []).filter(e => e.status === "open" && !e.guest);
         if (!o.length) return SKIP;
-        o.forEach(e => { e.status = "pushed"; e.pushedBy = session.github; e.pushedByName = session.name; e.pushedAt = new Date().toISOString(); });
+        o.forEach(e => { e.status = sum(e) > 0 ? "pushed" : "approved"; e.pushedBy = session.github; e.pushedByName = session.name; e.pushedAt = new Date().toISOString(); });
         return day;
       }, "Tagesabschluss gepusht von " + session.name));
     }
@@ -1326,7 +1331,7 @@ const lowNotice = () => {
 };
 // Hinweis auf eigene Beträge aus früheren Diensten
 const oldNotice = () => {
-  const l = openDays.flatMap(d => d.entries.filter(e => e.user === session.github && !e.guest && (e.status === "open" || e.status === "pushed")).map(e => ({ e, date: d.date })));
+  const l = openDays.flatMap(d => d.entries.filter(e => e.user === session.github && !e.guest && sum(e) > 0 && (e.status === "open" || e.status === "pushed")).map(e => ({ e, date: d.date })));
   if (!l.length) return "";
   const wait = l.some(x => x.e.status === "pushed");
   return `<div class="card warnbox"><b>Noch offen: ${eur(l.reduce((a, x) => a + sum(x.e), 0))}</b><div class="mut" style="margin-top:2px">vom ${[...new Set(l.map(x => dLabel(x.date)))].join(", ")} · ${wait ? `<u onclick="setTab('konto')" style="cursor:pointer">im Konto bestätigen</u>` : "wird beim nächsten Tagesabschluss abgerechnet"}</div></div>`;
@@ -1754,9 +1759,9 @@ function renderEintragen() {
     ${obBanner()}
     ${extMe() ? extPayCard(true) : session.role === "guest" ? "" : oldNotice() + lowNotice()}
     <div class="card">
-      <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), eur(r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
+      <div class="grid3" ${sundayOn() ? `style="grid-template-columns:repeat(${Math.min(3, sundayItems().length)},1fr)"` : ""}>${sundayOn() ? sundayItems().map(r => tile("b:" + r.id, esc(r.name), altPrice("alt", r.price), false)).join("") : config.rolls.map(r => tile("r:" + r.id, esc(r.name), eur(rollPrice(r)), r.hidden)).join("")}</div>
     </div>
-    <div class="card"><div class="grid3 meals${mealList().length > 3 ? " four" : ""}" style="grid-template-columns:repeat(${dinnerOn() ? Math.min(4, mealList().length) : Math.max(3, Math.min(4, mealList().length))},minmax(0,1fr))">${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub title">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), eur(x.price))).join("")}</div>` : ""}</div>
+    <div class="card"><div class="grid3 meals${mealList().length > 3 ? " four" : ""}" style="grid-template-columns:repeat(${dinnerOn() ? Math.min(4, mealList().length) : Math.max(3, Math.min(4, mealList().length))},minmax(0,1fr))">${mealList().map(x => tile("m:" + x.id, esc(x.name), eur(x.price), x.hidden)).join("")}</div>${dinnerOn() ? `<div class="sub title">Abendessen</div><div class="grid3" ${cols(dinnerItems())}>${dinnerItems().map(x => tile("a:" + x.id, esc(x.name), altPrice("din", x.price))).join("")}</div>` : ""}</div>
     <div class="diet"><button onclick="dietInfo('Vegan')">Vegan</button><button onclick="dietInfo('Vegetarisch')">Vegetarisch</button></div>
     ${sdGroup()}
     <div class="card"><div class="grid4">${extraList().map(v => tile("x:" + v, eur(v), "")).join("")}</div></div>
@@ -1768,7 +1773,7 @@ function renderEintragen() {
     </details>`}
     ${session.role === "guest" ? "" : `<div class="paperinfo">ⓘ Betrag auf Papierliste verbindlich</div>`}
     <div class="bookbar">
-      <button id="book-btn" class="primary" ${add > 0 && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
+      <button id="book-btn" class="primary" ${cartItems().length && !booking ? "" : "disabled"} onclick="bookCart()">Buchen${add ? " · " + eur(add) : ""}</button>
       ${session.role === "guest" && !extMe() ? `<button style="margin-top:8px" onclick="logout(true)">Abmelden</button>` : ""}
     </div>`;
   checkPopups();
@@ -2316,7 +2321,7 @@ function liveHtml() {
   const rows = [
     ...gRows,
     ...(todayFile.entries || []).filter(e => e.guest).map(e => ({ guest: true, name: e.name, text: "", amount: sum(e), status: e.status })),   // schon kassierte Gäste
-    ...listBy(e => (e.items || []).length).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
+    ...listBy(e => sum(e) > 0).filter(x => x.date === today || x.e.status === "open" || x.e.status === "pushed").map(({ e, date }) => ({ name: e.name || e.user, text: date !== today ? "24er " + dLabel(date) : "", amount: sum(e), status: e.status, res: e.resolved, wa: e.status === "pushed" ? waBtn(userBy(e.user), dayMsg(e, date)) : "" })),
     ...creditList.filter(c => isPay(c) && shiftOf(c.at) === today).map(c => ({ name: c.name, text: crText(c), amount: -c.amount, status: "approved" })),
     ...invs.map(i => ({ name: i.name, text: "Rechnung: " + i.text, amount: i.amount, status: i.status, res: i.resolved }))
   ];
@@ -2554,13 +2559,13 @@ let altDraft = {};   // Eingaben, die noch nicht gespeichert sind (überstehen e
 const altSaved = pre => pre === "din" ? (config.dinner && config.dinner.items) || []
   : (config.sunday && (config.sunday.free || (config.sunday.items || []).filter(i => String(i.id).startsWith("frei")))) || [];
 function altVals(pre) {
-  if (!altDraft[pre]) altDraft[pre] = altSaved(pre).map(i => ({ n: i.name, p: String(i.price).replace(".", ",") }));
+  if (!altDraft[pre]) altDraft[pre] = altSaved(pre).map(i => ({ n: i.name, p: i.price ? String(i.price).replace(".", ",") : "" }));
   if (!altDraft[pre].length) altDraft[pre] = [{ n: "", p: "" }];
   return altDraft[pre];
 }
 function altRows(pre) {
   const l = altVals(pre);
-  return l.map((v, k) => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-n${k}" placeholder="${ALT_LABEL[pre]} ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${esc(v.n)}" oninput="altDraft.${pre}[${k}].n=this.value"><input id="${pre}-p${k}" placeholder="€" inputmode="decimal" style="width:64px;text-align:center" value="${esc(v.p)}" oninput="altDraft.${pre}[${k}].p=this.value">${l.length > 1 ? `<button class="altx" title="Zeile entfernen" onclick="altDel('${pre}',${k})">${mdi(MDI.close, 18)}</button>` : ""}</div>`).join("") +
+  return l.map((v, k) => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-n${k}" placeholder="${ALT_LABEL[pre]} ${k + 1}" maxlength="40" style="flex:1;min-width:0" value="${esc(v.n)}" oninput="altDraft.${pre}[${k}].n=this.value"><input id="${pre}-p${k}" placeholder="€" aria-label="Preis (freiwillig)" inputmode="decimal" style="width:64px;text-align:center" value="${esc(v.p)}" oninput="altDraft.${pre}[${k}].p=this.value">${l.length > 1 ? `<button class="altx" title="Zeile entfernen" onclick="altDel('${pre}',${k})">${mdi(MDI.close, 18)}</button>` : ""}</div>`).join("") +
     (l.length < ALT_MAX ? `<button onclick="altAdd('${pre}')">+ Hinzufügen</button>` : "");
 }
 const altDraw = pre => { $(`#${pre}-rows`).innerHTML = altRows(pre); };
@@ -2572,8 +2577,8 @@ function altRead(pre, idPre, what) {
   for (const [k, v] of altVals(pre).entries()) {
     const name = v.n.trim().slice(0, 40), raw = v.p.trim();
     if (!name && !raw) continue;
-    const price = parseFloat(raw.replace(",", "."));
-    if (!name || !(price >= 0 && price <= 50)) return void alert("Zeile " + (k + 1) + ": bitte Name und Preis (in €) eingeben.");
+    const price = raw ? parseFloat(raw.replace(",", ".")) : 0;
+    if (!name || !(price >= 0 && price <= 50)) return void alert("Zeile " + (k + 1) + ": bitte einen Namen und höchstens 50 € eingeben.");
     if (items.some(i => low(i.name) === low(name))) return void alert("Bitte jede Möglichkeit nur einmal eintragen.");
     // gleicher Name behält seine Kennung, damit Gebuchtes auch nach dem Speichern als gebucht gilt
     const same = old.find(i => low(i.name) === low(name)), base = idPre + "-" + (low(name).replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "x");
@@ -2581,19 +2586,36 @@ function altRead(pre, idPre, what) {
     for (let n = 2; items.some(i => i.id === id) || (!same && old.some(i => i.id === id)); n++) id = base + "-" + n;
     items.push({ id, name, price: Math.round(price * 100) / 100 });
   }
-  if (!items.length) return void alert(`Bitte mindestens ${what} mit Preis eintragen.`);
+  if (!items.length) return void alert(`Bitte mindestens ${what} eintragen.`);
   return items;
+}
+const donorDraft = {};   // noch nicht gespeicherte Eingabe
+const altOn = pre => (pre === "din" ? dinnerOn() : !!altMode());
+const donorVal = pre => (donorDraft[pre] ?? (altOn(pre) ? donorOf(pre) : "")).trim().slice(0, 30);
+const donorRow = pre => `<div style="display:flex;gap:8px;margin:6px 0"><input id="${pre}-donor" placeholder="Spender (freiwillig)" maxlength="30" autocomplete="off" style="flex:1;min-width:0" value="${esc(donorDraft[pre] ?? (altOn(pre) ? donorOf(pre) : ""))}" oninput="donorDraft.${pre}=this.value">${altOn(pre) ? `<button class="sm" onclick="donorSave('${pre}')">OK</button>` : ""}</div><div class="mut" style="margin:-2px 0 6px">Mit Spender kostet das Essen nichts, sein Name steht statt des Betrags.</div>`;
+async function donorSave(pre) {
+  const donor = donorVal(pre);
+  try {
+    await updateJson("config.json", c => { c = c || defaultConfig(); const k = pre === "din" ? "dinner" : "sunday"; c[k] = { ...(c[k] || {}), donor }; return c; }, "Spender " + ALT_LABEL[pre] + ": " + (donor || "keiner") + " – " + session.name);
+    delete donorDraft[pre];
+    cart = {};
+    await loadData();
+    try { await syncGuestConfig(); } catch (e) {}
+    render();
+    showNotice("Gespeichert", donor ? `Auf der Startseite steht „Spende: ${esc(donor)}“.` : "Kein Spender eingetragen.");
+  } catch (e) { alert("Fehler: " + e.message); }
 }
 // Speichern ändert nur die Liste; eingeschaltet oder ausgeschaltet bleibt, wie es ist
 async function altSave(pre) {
   const items = altRead(pre, pre === "alt" ? "frei" : "ab", pre === "alt" ? "ein Frühstück" : "ein Abendessen");
   if (!items) return;
-  const on = pre === "alt" ? altMode() === "free" : dinnerOn();
+  const on = pre === "alt" ? altMode() === "free" : dinnerOn(), donor = altOn(pre) ? donorVal(pre) : null;
   try {
     await updateJson("config.json", c => {
       c = c || defaultConfig();
       if (pre === "din") c.dinner = { ...(c.dinner || { active: false }), items };
       else { c.sunday = c.sunday || {}; c.sunday.free = items; if (c.sunday.mode === "free") c.sunday.items = items; }
+      if (donor !== null) c[pre === "din" ? "dinner" : "sunday"].donor = donor;
       return c;
     }, "Alternatives " + ALT_LABEL[pre] + " gespeichert – " + session.name);
     delete altDraft[pre];
@@ -2612,9 +2634,11 @@ async function setAlt(mode) {
     items = altRead("alt", "frei", "ein Frühstück");
     if (!items) return;
   } else if (on) items = ALT[mode].items();
+  const donor = on ? donorVal("alt") : "";
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; if (on && mode === "free") c.sunday.free = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.sunday = c.sunday || {}; c.sunday.active = on; c.sunday.donor = donor; c.sunday.mode = on ? mode : null; c.sunday.until = on ? new Date(shiftInfoAt(Date.now()).end).toISOString() : null; if (on) c.sunday.items = items; if (on && mode === "free") c.sunday.free = items; return c; }, "Alternatives Frühstück " + (on ? "an (" + mode + ")" : "aus") + " – " + session.name);
     if (on && mode === "free") delete altDraft.alt;
+    delete donorDraft.alt;
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
@@ -2622,23 +2646,24 @@ async function setAlt(mode) {
   } catch (e) { alert("Fehler: " + e.message); }
 }
 async function setDinner() {
-  const on = !dinnerOn(), items = on ? altRead("din", "ab", "ein Abendessen") : null;
+  const on = !dinnerOn(), items = on ? altRead("din", "ab", "ein Abendessen") : null, donor = on ? donorVal("din") : "";
   if (on && !items) return;
   try {
-    await updateJson("config.json", c => { c = c || defaultConfig(); c.dinner = on ? { active: true, until: new Date(shiftInfoAt(Date.now()).end).toISOString(), items } : { active: false, items: (c.dinner && c.dinner.items) || [] }; return c; }, "Alternatives Abendessen " + (on ? "an" : "aus") + " – " + session.name);
+    await updateJson("config.json", c => { c = c || defaultConfig(); c.dinner = on ? { active: true, until: new Date(shiftInfoAt(Date.now()).end).toISOString(), items, donor } : { active: false, items: (c.dinner && c.dinner.items) || [] }; return c; }, "Alternatives Abendessen " + (on ? "an" : "aus") + " – " + session.name);
     if (on) delete altDraft.din;
+    delete donorDraft.din;
     cart = {};
     await loadData();
     try { await syncGuestConfig(); } catch (e) {}
     render();
   } catch (e) { alert("Fehler: " + e.message); }
 }
-const dinnerCard = () => `<details class="card ud" ${openG.din ? "open" : ""} ontoggle="openG.din=this.open"><summary>${si("food")}<span class="un">Alternatives Abendessen</span></summary><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>Eigene Auswahl (bis 5)</b></span><button class="sm ${dinnerOn() ? "bad" : "ok"}" onclick="setDinner()">${dinnerOn() ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten mit Preis. Eingeschaltet ersetzen sie „Abendessen“ auf der Startseite, bis zum Dienstende um 08:00.</div>${altInputs("din")}</details>`;
+const dinnerCard = () => `<details class="card ud" ${openG.din ? "open" : ""} ontoggle="openG.din=this.open"><summary>${si("food")}<span class="un">Alternatives Abendessen</span></summary><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>Eigene Auswahl (bis 5)</b></span><button class="sm ${dinnerOn() ? "bad" : "ok"}" onclick="setDinner()">${dinnerOn() ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten, Preis freiwillig. Eingeschaltet ersetzen sie „Abendessen“ auf der Startseite, bis zum Dienstende um 08:00.</div>${donorRow("din")}${altInputs("din")}</details>`;
 const altCard = () => {
   const cur = altMode();
   const row = (m, lbl) => `<div class="row"><span class="l" style="text-align:left"><b>${lbl}</b></span><button class="sm ${cur === m ? "bad" : "ok"}" onclick="setAlt('${m}')">${cur === m ? "Ausschalten" : "Einschalten"}</button></div>`;
   const inputs = altInputs("alt");
-  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten mit Preis, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
+  return `<details class="card ud" ${openG.kb ? "open" : ""} ontoggle="openG.kb=this.open"><summary>${si("bread")}<span class="un">Alternatives Frühstück</span></summary>${donorRow("alt")}${row("baguette", ALT.baguette.label)}${row("ruehrei", ALT.ruehrei.label)}<div class="row" style="flex-direction:column;align-items:stretch;gap:0"><div class="row" style="border:0;padding:0"><span class="l" style="text-align:left"><b>${ALT.free.label}</b></span><button class="sm ${cur === "free" ? "bad" : "ok"}" onclick="setAlt('free')">${cur === "free" ? "Ausschalten" : "Einschalten"}</button></div><div class="mut" style="margin-top:4px">Bis zu 5 Möglichkeiten, Preis freiwillig, alle gleichzeitig wählbar.</div>${inputs}</div></details>`;
 };
 async function renderKasse() {
   const main = document.querySelector("#main");
